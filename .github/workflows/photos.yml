@@ -1,0 +1,24 @@
+name: Prepare product photos
+on:
+  push:
+    paths:
+      - "photos/**"
+      - "!photos/small/**"
+      - "!photos/index.json"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: photos
+jobs:
+  photos:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install pillow
+      - run: python tools/make_photos.py
+      - name: Save shrunk photos
+        run: |
+          git config user.name "photo-helper"
+          git config user.email "photo-helper@users.noreply.github.com"
+          git add -A photos
+          git diff --cached --quiet || (git commit -m "Update shrunk product photos" && git push)
