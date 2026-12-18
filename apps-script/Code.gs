@@ -214,6 +214,7 @@ function loadCustomerCsv_(rows, when) {
 
 /** <web app URL>?feed=products → {"updated": "...", "items": [[name, price, qty], ...]}. Products only. */
 function doGet(e) {
+  if (e && e.parameter && (e.parameter.code || e.parameter.error) && e.parameter.state) return qboCallback(e);
   if (e && e.parameter && e.parameter.feed === 'products') {
     return ContentService.createTextOutput(buildFeed_()).setMimeType(ContentService.MimeType.JSON);
   }
@@ -437,7 +438,9 @@ var QBO_API = 'https://quickbooks.api.intuit.com/v3/company/';
 var QBO_MINOR = '75';
 
 function qboProps_() { return PropertiesService.getScriptProperties(); }
-function qboRedirect_() { return 'https://script.google.com/macros/d/' + ScriptApp.getScriptId() + '/usercallback'; }
+/* Intuit returns to the public web-app address (works whichever Google account is signed in). */
+var WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbyFfu1S3gsnQNmEPgPckdfYFWtl4PAL9B9AVMU-hTBlryW4Bpy0ITJ140_ijgck_eWT/exec';
+function qboRedirect_() { return WEB_APP_URL; }
 
 function qboDiscovery_() {
   var c = CacheService.getScriptCache(), hit = c.get('qbo_disc');
@@ -456,7 +459,8 @@ function qboConnected_() {
 function qboAuthUrl_() {
   var p = qboProps_(), id = p.getProperty('QBO_CLIENT_ID');
   if (!id || !p.getProperty('QBO_CLIENT_SECRET')) throw new Error('Add QBO_CLIENT_ID and QBO_CLIENT_SECRET in Apps Script > Project Settings > Script properties first.');
-  var state = ScriptApp.newStateToken().withMethod('qboCallback').withTimeout(3600).createToken();
+  var state = Utilities.getUuid();
+  p.setProperty('QBO_STATE', state + '|' + (Date.now() + 3600 * 1000));
   return qboDiscovery_().authorization_endpoint + '?client_id=' + encodeURIComponent(id) +
     '&response_type=code&scope=' + encodeURIComponent('com.intuit.quickbooks.accounting') +
     '&redirect_uri=' + encodeURIComponent(qboRedirect_()) + '&state=' + encodeURIComponent(state);
@@ -465,6 +469,10 @@ function qboAuthUrl_() {
 /** Intuit sends the browser back here after you approve the connection. */
 function qboCallback(request) {
   var code = request.parameter.code, realm = request.parameter.realmId;
+  var saved = String(qboProps_().getProperty('QBO_STATE') || '').split('|');
+  if (!request.parameter.state || request.parameter.state !== saved[0] || Date.now() > Number(saved[1] || 0))
+    return HtmlService.createHtmlOutput('<h3 style="font-family:sans-serif">This connection link has expired.</h3><p style="font-family:sans-serif">Tick "Connect QuickBooks" in the sheet again for a new link.</p>');
+  qboProps_().deleteProperty('QBO_STATE');
   if (!code || !realm) return HtmlService.createHtmlOutput('<h3>QuickBooks was not connected.</h3><p>' + (request.parameter.error || 'No approval code received.') + '</p>');
   var tok = qboToken_({ grant_type: 'authorization_code', code: code, redirect_uri: qboRedirect_() });
   qboProps_().setProperty('QBO_REALM', realm);
