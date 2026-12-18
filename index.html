@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bunnypot's Pet Shop</title>
+<meta name="description" content="Bunnypot's Pet Shop – order pet food, treats, litter and care products, then send your order on Messenger.">
+<meta property="og:title" content="Bunnypot's Pet Shop">
+<meta property="og:description" content="Order pet food, treats, litter and care products, then send your order on Messenger.">
+<meta property="og:image" content="https://bunnypotspetshop-automate.github.io/thumb.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:url" content="https://bunnypotspetshop-automate.github.io/">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="logo.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: friendly neighbourhood pet shop, warm and quick to shop
+   IDEA: a shop counter with a paper order slip you hand over
+   PICTURE: the product shelf itself, under the shop's own logo
+   COLOUR and TYPE: clean white, golden-retriever gold lead, warm brown support (from the logo); Fredoka + Nunito
+   LAYOUT: white header with logo and search, steps, category chips, shelf grid, slide-in order slip */
+:root{color-scheme:light;
+--bg:#ffffff;--ink:#2b2421;--soft:#6e6259;
+--pink:#e39b2d;--pinkd:#b06d12;--plum:#3b2b22;--sun:#ffd27a;
+--card:#fff;--line:#efe3d2;--tint:#fff5e6}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:light}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Nunito,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Fredoka,Nunito,sans-serif;margin:0;line-height:1.05;text-wrap:balance}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
+header{background:#fff;color:var(--ink);padding:clamp(14px,2vw,24px) max(5vw,16px);position:relative;border-bottom:3px solid var(--pink)}
+.hwrap{max-width:1240px;margin:0 auto;display:grid;grid-template-columns:auto minmax(0,1fr);gap:clamp(14px,3vw,32px);align-items:center}
+header h1{font-size:clamp(26px,3.6vw,38px);font-weight:700}
+header p{margin:6px 0 14px;font-size:17px;color:var(--soft)}
+.logo{width:clamp(110px,14vw,170px);height:auto;display:block}
+.search{display:flex;gap:8px;max-width:560px}
+.search input{flex:1;height:48px;border:2px solid var(--line);border-radius:14px;padding:0 16px;font-size:16px;background:#fff;color:#2b1d3a}
+main{max-width:1240px;margin:0 auto;padding:18px max(5vw,16px) 120px}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:4px 0 12px;scrollbar-width:thin}
+.chip{flex:none;height:40px;padding:0 16px;border-radius:999px;border:2px solid var(--line);background:var(--card);font-weight:700;white-space:nowrap}
+.chip[aria-pressed=true]{background:var(--plum);border-color:var(--plum);color:#fff}
+.bar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:center;color:var(--soft);font-size:14px;margin-bottom:12px}
+.bar select{height:40px;border-radius:10px;border:2px solid var(--line);background:var(--card);padding:0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:14px}
+.card{background:var(--card);border:2px solid var(--line);border-radius:18px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.thumb{aspect-ratio:4/3;border-radius:12px;background:var(--tint);display:grid;place-items:center}
+.thumb svg{width:46%;height:auto}
+.card h3{font-family:Nunito,sans-serif;font-size:15px;font-weight:700;line-height:1.3}
+.cat{font-size:13px;color:var(--soft)}
+.foot{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.price{font-family:Fredoka,sans-serif;font-size:21px;font-weight:600;white-space:nowrap}
+.low{font-size:13px;color:var(--pinkd);font-weight:700}
+.add{height:44px;padding:0 16px;border:0;border-radius:12px;background:var(--pink);color:#fff;font-weight:800}
+.step{display:flex;align-items:center;border:2px solid var(--pink);border-radius:12px;overflow:hidden}
+.step button{width:40px;height:40px;border:0;background:var(--tint);font-size:20px;font-weight:800;color:var(--pinkd)}
+.step span{min-width:30px;text-align:center;font-weight:800}
+.empty{padding:48px 0;text-align:center;color:var(--soft)}
+.more{display:block;margin:20px auto 0;height:44px;padding:0 22px;border-radius:12px;border:2px solid var(--plum);background:transparent;font-weight:800}
+.cartbtn{position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:5;height:56px;padding:0 22px;border:0;border-radius:999px;background:var(--plum);color:#fff;font-weight:800;font-size:17px;display:flex;gap:12px;align-items:center;box-shadow:0 10px 30px rgba(43,29,58,.35);white-space:nowrap}
+.cartbtn b{background:var(--sun);color:#2b1d3a;border-radius:999px;padding:2px 10px}
+.cartbtn[hidden]{display:none}
+.shade{position:fixed;inset:0;background:rgba(20,10,25,.45);z-index:8}
+.slip{position:fixed;top:0;right:0;bottom:0;width:min(440px,100%);background:var(--bg);z-index:9;display:flex;flex-direction:column;transform:translateX(100%);visibility:hidden;transition:transform .25s ease,visibility .25s}
+.slip.open{transform:none;visibility:visible;box-shadow:-10px 0 40px rgba(0,0,0,.25)}
+@media(prefers-reduced-motion:reduce){.slip{transition:none}}
+.slip header{border-bottom:2px solid var(--line);padding:14px 20px;display:flex;justify-content:space-between;align-items:center}
+.slip header h2{font-size:26px}
+.x{width:44px;height:44px;border-radius:12px;border:0;background:var(--tint);color:var(--ink);font-size:24px}
+.slipbody{overflow-y:auto;padding:16px 20px 24px;flex:1}
+.line{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;padding:12px 0;border-bottom:1px dashed var(--line)}
+.line .n{font-weight:700;font-size:15px}
+.line .s{grid-column:2;grid-row:1;font-weight:800;white-space:nowrap;text-align:right}
+.line .ctl{display:flex;gap:10px;align-items:center}
+.rm{border:0;background:none;color:var(--pinkd);font-weight:700;text-decoration:underline;padding:8px 4px}
+.total{display:flex;justify-content:space-between;font-family:Fredoka,sans-serif;font-size:24px;font-weight:600;padding:14px 0 4px}
+.note{font-size:13px;color:var(--soft);margin:0 0 14px}
+form label{display:block;font-weight:700;font-size:14px;margin:12px 0 4px}
+form input,form textarea,form select{width:100%;min-height:46px;border:2px solid var(--line);border-radius:12px;padding:10px 12px;font-size:16px;background:var(--card)}
+form textarea{min-height:76px;resize:vertical}
+.seg{display:flex;gap:8px}.seg label{flex:1;margin:0;display:flex;gap:8px;align-items:center;border:2px solid var(--line);border-radius:12px;padding:10px 12px;font-weight:700}
+.seg input{width:auto;min-height:0}
+.pay{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.pay label{margin:0;display:flex;gap:8px;align-items:center;border:2px solid var(--line);border-radius:12px;padding:10px 12px;font-weight:700;min-height:46px}
+.pay input{width:auto;min-height:0}
+.pay label:has(input:checked),.seg label:has(input:checked){border-color:var(--pink);background:var(--tint)}
+.info{margin-top:10px;padding:12px 14px;border-radius:12px;background:light-dark(#fff8e1,#2e2614);border:2px solid var(--sun);font-size:14px}
+.warn{margin-top:10px;padding:12px 14px;border-radius:12px;background:var(--tint);border:2px solid var(--pink);font-size:14px}
+.go:disabled{opacity:.6}
+.steps{display:flex;gap:8px;list-style:none;margin:0 0 14px;padding:0;overflow-x:auto}
+.steps li{flex:1 0 150px;display:flex;gap:10px;align-items:center;padding:10px 12px;border-radius:14px;border:2px solid var(--line);background:var(--card);font-size:14px;font-weight:700;color:var(--soft)}
+.steps b{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--tint);color:var(--pinkd);font-family:Fredoka,sans-serif}
+.steps li.on{border-color:var(--pink);color:var(--ink)}.steps li.on b{background:var(--pink);color:#fff}
+.steps li.ok b{background:var(--plum);color:#fff}
+.next{margin:12px 0 0;padding-left:0;list-style:none;counter-reset:n}
+.next li{counter-increment:n;display:grid;grid-template-columns:30px minmax(0,1fr);gap:8px;align-items:start;margin:10px 0}
+.next li::before{content:counter(n);width:28px;height:28px;border-radius:50%;background:var(--pink);color:#fff;display:grid;place-items:center;font-weight:800;font-family:Fredoka,sans-serif}
+.go{width:100%;height:54px;margin-top:18px;border:0;border-radius:14px;background:#0a7cff;color:#fff;font-weight:800;font-size:17px}
+.done{display:none;margin-top:14px;padding:14px;border-radius:14px;background:var(--tint);font-size:15px}
+.done.show{display:block}
+.done a{display:inline-block;margin-top:10px;height:48px;line-height:48px;padding:0 18px;border-radius:12px;background:#0a7cff;color:#fff;font-weight:800;text-decoration:none}
+.done textarea{width:100%;min-height:120px;margin-top:10px;font-size:13px;border-radius:10px;border:2px solid var(--line);background:var(--card);padding:8px}
+.err{color:var(--pinkd);font-weight:700;font-size:14px;margin-top:8px}
+footer{max-width:1240px;margin:0 auto;padding:0 max(5vw,16px) 100px;font-size:13px;color:var(--soft)}
+@media(max-width:600px){.logo{width:78px}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.card{padding:10px}.add{padding:0 12px}.foot{flex-wrap:wrap}}
+</style>
+</head>
+<body>
+<header>
+  <div class="hwrap">
+    <img class="logo" src="logo.jpg" alt="Bunnypot's Pet Shop" width="170" height="170">
+    <div>
+      <h1>Shop online</h1>
+      <p>Pick your pet's favourites, then send your order to us on Messenger.</p>
+      <div class="search"><input id="q" type="search" placeholder="Search food, treats, litter, meds…" aria-label="Search products"></div>
+    </div>
+  </div>
+</header>
+<main>
+  <ol class="steps" id="steps" aria-label="How to order">
+    <li data-s="1"><b>1</b>Add items to your order</li>
+    <li data-s="2"><b>2</b>Choose payment &amp; pick-up or delivery</li>
+    <li data-s="3"><b>3</b>Send your order on Messenger</li>
+    <li data-s="4"><b>4</b>Wait for our confirmation &amp; invoice</li>
+  </ol>
+  <div class="chips" id="chips" role="toolbar" aria-label="Categories"></div>
+  <div class="bar"><span id="count">Loading products…</span>
+    <label>Sort <select id="sort"><option value="name">Name A–Z</option><option value="lo">Price: low to high</option><option value="hi">Price: high to low</option></select></label></div>
+  <div class="grid" id="grid"></div>
+  <button class="more" id="more" hidden>Show more products</button>
+</main>
+<footer>Prices in Philippine pesos. Only items currently in stock are listed; stock is checked again before you send your order. Free delivery within Terraverde Residences. For other locations, you book the Lalamove and pay the rider when your order arrives. <span id="asof"></span></footer>
+
+<button class="cartbtn" id="cartbtn" hidden>View order <b id="cartcount">0</b> <span id="carttotal"></span></button>
+<div class="shade" id="shade" hidden></div>
+<aside class="slip" id="slip" aria-label="Your order" aria-hidden="true">
+  <header><h2>Your order</h2><button class="x" id="close" aria-label="Close order">×</button></header>
+  <div class="slipbody">
+    <ol class="steps" id="steps2" aria-label="Order progress" style="flex-wrap:wrap"><li data-s="1" style="flex-basis:120px"><b>1</b>Items</li><li data-s="2" style="flex-basis:120px"><b>2</b>Details</li><li data-s="3" style="flex-basis:120px"><b>3</b>Send</li></ol>
+    <div class="warn" id="warn" hidden role="status"></div>
+    <div id="lines"></div>
+    <div class="total"><span>Subtotal</span><span id="sum">₱0</span></div>
+    <p class="note">Subtotal excludes any Lalamove shipping fee for deliveries outside Terraverde Residences.</p>
+    <form id="form" novalidate>
+      <label>Mode of payment</label>
+      <div class="pay" id="pay">
+        <label><input type="radio" name="pay" value="Cash"> Cash</label>
+        <label><input type="radio" name="pay" value="GCash"> GCash</label>
+        <label><input type="radio" name="pay" value="Maya"> Maya</label>
+        <label><input type="radio" name="pay" value="Credit Card"> Credit Card</label>
+        <label><input type="radio" name="pay" value="Bank Transfer"> Bank Transfer</label>
+      </div>
+      <div class="info" id="cashinfo" hidden>
+        <strong>Paying in cash?</strong> Let us know so we can prepare your change.
+        <div class="seg" style="margin-top:8px"><label><input type="radio" name="cash" value="exact" checked> Exact amount</label><label><input type="radio" name="cash" value="amount"> I'll pay with…</label></div>
+        <div id="cashamt" hidden><label for="ca">Amount you'll hand over (₱)</label><input id="ca" type="number" inputmode="decimal" min="0" step="1" placeholder="e.g. 1000"><div id="change" class="note" style="margin:6px 0 0"></div></div>
+      </div>
+      <div class="info" id="epayinfo" hidden></div>
+      <p class="note" style="margin:8px 0 0">Need a QR code to pay? Just ask us on Messenger and our admin will send it.</p>
+      <label>Pick-up or delivery</label>
+      <div class="seg"><label><input type="radio" name="how" value="Pick-up" checked> Pick-up</label><label><input type="radio" name="how" value="Delivery"> Delivery</label></div>
+      <div class="info" id="delinfo" hidden><strong>Free delivery within Terraverde Residences.</strong> For other locations, delivery is by Lalamove: you book it and pay the shipping fee to the rider when your order arrives. If you'd like us to book and pay the Lalamove for you, tell us in the notes and the fee will be added to your invoice. We'll use the address on your customer record and confirm it with you on Messenger.</div>
+      <label for="nt">Notes or additional instructions (optional)</label><textarea id="nt" placeholder="Preferred time, landmark, substitutions…"></textarea>
+      <div class="err" id="err" role="alert"></div>
+      <button class="go" type="submit" id="go">Check stock &amp; send on Messenger</button>
+      <p class="note" style="margin-top:10px">Your name is taken from your Messenger account when you send the order.</p>
+    </form>
+    <div class="done" id="done">
+      <strong>Almost done! Your order is copied.</strong> Next steps:
+      <ol class="next">
+        <li><span>Tap <b>Open Messenger</b> below. It opens a chat with Bunnypot's Pet Shop.</span></li>
+        <li><span><b>Paste</b> your order in the message box (tap and hold, then Paste) and tap <b>Send</b>.</span></li>
+        <li><span>Wait for our reply. We'll check your order and send your invoice<span id="nx-pay"></span>.</span></li>
+        <li id="nx-del-li"><span id="nx-del"></span></li>
+      </ol>
+      <a id="mlink" href="https://m.me/108090013970685" target="_blank" rel="noopener">Open Messenger</a>
+      <p style="margin:12px 0 0">If pasting doesn't work, copy this text:</p>
+      <textarea id="otext" readonly></textarea>
+    </div>
+  </div>
+</aside>
+
+<script>
+{
+const MESSENGER='https://m.me/108090013970685';
+const CATS=[
+ ['Treats',/treat|stick(?! flavor)|dentastix|schmackos|jerhigh|zert|yaho|biscuit|knot |snack|sausage|faenbei|chew|cookie|sleeky|petsup|catnip|entree|charcos|dental effects/i],
+ ['Grooming',/shampoo|soap|cologne|conditioner|brush|nail clipper|toothbrush|coat shine|madre de cacao cream/i],
+ ['Pads & diapers',/diaper|wrap|training pads|poop bag|wipes/i],
+ ['Litter',/litter/i],
+ ['Gear & accessories',/bowl|leash|collar|cone|cage|carrier|feeder|dispenser|nozzle|chain|feeding bottle|toy|mouth guard|vaccine card/i],
+ ['Health & meds',/\d ?ml|\dmg|tablet|nexgard|frontline|heartgard|detick|royal canin|cream|drops|vit|probiotic|milk|ivermectin|dextrovet|mondex|sevin|gel|syrup|himalaya|papi|cleanser|pet's fuel|nematocide|worm rid|smp|metrovet|propoxur/i],
+ ['Cat food',/cat|kitten|whiskas|sheba|feline|cuties|princess|powercat|freya|petyum/i],
+ ['Dog food',/pedigree|beefpro|top breed|whooppy|zoi dog|nutrichunks|vitality|holistic|chef's special|special dog|aozi dog|pet one|lucy|smartheart adult|raw meats|sawdust|goodest 130|my dog|puppy/i],
+ ['Birds, fish & more',/./]
+];
+const ICON={
+ 'Dog food':'<path d="M30 70c0-16 12-26 30-26s30 10 30 26-12 18-30 18-30-2-30-18z" fill="#e39b2d"/><circle cx="34" cy="38" r="10" fill="#3b2b22"/><circle cx="86" cy="38" r="10" fill="#3b2b22"/><circle cx="50" cy="24" r="9" fill="#3b2b22"/><circle cx="70" cy="24" r="9" fill="#3b2b22"/>',
+ 'Cat food':'<path d="M22 50 30 18 48 36h24l18-18 8 32c0 22-16 38-38 38S22 72 22 50z" fill="#e39b2d"/><circle cx="46" cy="54" r="5" fill="#3b2b22"/><circle cx="74" cy="54" r="5" fill="#3b2b22"/><path d="M56 66h8l-4 5z" fill="#3b2b22"/>',
+ 'Treats':'<rect x="44" y="20" width="32" height="70" rx="8" fill="#e39b2d" transform="rotate(35 60 55)"/><circle cx="38" cy="30" r="12" fill="#7a4b2a"/><circle cx="84" cy="82" r="12" fill="#7a4b2a"/>',
+ 'Grooming':'<rect x="40" y="34" width="40" height="56" rx="10" fill="#e39b2d"/><rect x="50" y="20" width="20" height="16" rx="4" fill="#3b2b22"/><circle cx="88" cy="30" r="7" fill="#9fd4ff"/><circle cx="30" cy="44" r="5" fill="#9fd4ff"/><circle cx="96" cy="52" r="4" fill="#9fd4ff"/>',
+ 'Pads & diapers':'<rect x="22" y="30" width="76" height="56" rx="10" fill="#e39b2d"/><rect x="34" y="42" width="52" height="32" rx="6" fill="#fff" opacity=".7"/>',
+ 'Litter':'<path d="M18 52h84l-10 34H28z" fill="#e39b2d"/><ellipse cx="60" cy="52" rx="42" ry="8" fill="#7a4b2a"/>',
+ 'Gear & accessories':'<ellipse cx="60" cy="62" rx="40" ry="12" fill="#7a4b2a"/><path d="M20 62c0 16 18 26 40 26s40-10 40-26" fill="#e39b2d"/>',
+ 'Health & meds':'<rect x="28" y="42" width="64" height="30" rx="15" fill="#e39b2d" transform="rotate(-30 60 57)"/><path d="M45 74 75 40" stroke="#fff" stroke-width="4"/>',
+ 'Birds, fish & more':'<path d="M24 58c14-22 44-24 62 0-18 24-48 22-62 0z" fill="#e39b2d"/><path d="M86 58l16-14v28z" fill="#e39b2d"/><circle cx="42" cy="54" r="4" fill="#3b2b22"/>'
+};
+const peso=n=>'₱'+n.toLocaleString('en-PH',{minimumFractionDigits:n%1?2:0,maximumFractionDigits:2});
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=id=>document.getElementById(id);
+let items=[],cat='All',limit=60,cart={};
+try{cart=JSON.parse(localStorage.getItem('bp-cart')||'{}')}catch(e){cart={}}
+const save=()=>{try{localStorage.setItem('bp-cart',JSON.stringify(cart))}catch(e){}};
+const catOf=n=>CATS.find(([,r])=>r.test(n))[0];
+
+const hid=s=>{let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))|0;return 'p'+(h>>>0).toString(36)};
+let updated='';
+/* Live stock from the Google Sheet (Apps Script web app). Leave empty to use products.json only. */
+const FEED_URL='';
+async function getStock(){
+  if(FEED_URL){
+    try{const r=await fetch(FEED_URL+(FEED_URL.includes('?')?'&':'?')+'t='+Date.now(),{cache:'no-store'});
+      if(r.ok){const d=await r.json();if(d&&d.items&&d.items.length>50)return d;}}catch(e){}
+  }
+  const r=await fetch('products.json?'+Date.now(),{cache:'no-store'});
+  return r.json();
+}
+async function load(){
+  const d=await getStock();const rows=Array.isArray(d)?d:d.items;updated=d.updated||'';
+  items=rows.map(([name,price,stock])=>({id:hid(name),name,price,max:Math.floor(stock),cat:catOf(name)})).filter(p=>p.max>=1);
+  $('asof').textContent=updated?'Stock as of '+updated+'.':'';
+}
+function drawChips(){
+  const names=['All',...CATS.map(c=>c[0]).filter(c=>items.some(p=>p.cat===c))];
+  $('chips').innerHTML=names.map(c=>`<button class="chip" data-c="${esc(c)}" aria-pressed="${c===cat}">${esc(c)}</button>`).join('');
+}
+/* compare the cart with the latest stock; returns list of changes */
+function reconcile(){
+  const ch=[];
+  for(const k of Object.keys(cart)){
+    const p=items.find(x=>x.name===k);
+    if(!p){ch.push(`${k} is now out of stock and was removed.`);delete cart[k]}
+    else if(cart[k]>p.max){ch.push(`${k}: only ${p.max} left, so your quantity was changed from ${cart[k]} to ${p.max}.`);cart[k]=p.max}
+  }
+  save();return ch;
+}
+function showChanges(ch){$('warn').hidden=!ch.length;$('warn').innerHTML=ch.length?'<strong>Stock changed since you added these:</strong><br>'+ch.map(esc).join('<br>'):''}
+load().then(()=>{drawChips();showChanges(reconcile());render();renderCart()})
+ .catch(()=>{$('count').textContent='Sorry, the product list could not load. Please refresh the page.'});
+/* pick up newer stock every 5 minutes while the page is open */
+setInterval(()=>{load().then(()=>{const ch=reconcile();if(ch.length)showChanges(ch);render();renderCart()}).catch(()=>{})},300000);
+
+function list(){
+  const q=$('q').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  let l=items.filter(p=>(cat==='All'||p.cat===cat)&&q.every(w=>p.name.toLowerCase().includes(w)));
+  const s=$('sort').value;
+  l.sort(s==='lo'?(a,b)=>a.price-b.price:s==='hi'?(a,b)=>b.price-a.price:(a,b)=>a.name.localeCompare(b.name));
+  return l;
+}
+function control(p){
+  const n=cart[p.name]||0;
+  return n?`<div class="step"><button data-dec="${p.id}" aria-label="One less">−</button><span>${n}</span><button data-inc="${p.id}" aria-label="One more" ${n>=p.max?'disabled':''}>+</button></div>`
+          :`<button class="add" data-inc="${p.id}">Add</button>`;
+}
+function render(){
+  const l=list();
+  $('count').textContent=l.length?`${l.length} product${l.length>1?'s':''}`:'';
+  $('grid').innerHTML=l.length?l.slice(0,limit).map(p=>`<article class="card" id="${p.id}">
+    <div class="thumb"><svg viewBox="0 0 120 110" aria-hidden="true">${ICON[p.cat]}</svg></div>
+    <div class="cat">${esc(p.cat)}</div><h3>${esc(p.name)}</h3>
+    ${p.max<=3?`<div class="low">Only ${p.max} left</div>`:''}
+    <div class="foot"><span class="price">${peso(p.price)}</span><span class="ctl">${control(p)}</span></div></article>`).join('')
+    :'<p class="empty">No products match that search. Try another word or category.</p>';
+  $('more').hidden=l.length<=limit;
+}
+function refreshCard(p){const c=document.querySelector('#'+p.id+' .ctl');if(c)c.innerHTML=control(p)}
+function change(id,d){
+  const p=items.find(x=>x.id===id);if(!p)return;
+  const n=Math.max(0,Math.min(p.max,(cart[p.name]||0)+d));
+  if(n)cart[p.name]=n;else delete cart[p.name];
+  save();refreshCard(p);$('done').classList.remove('show');renderCart();
+}
+function totals(){let c=0,t=0;for(const k in cart){const p=items.find(x=>x.name===k);if(p){c+=cart[k];t+=cart[k]*p.price}}return{c,t}}
+function renderCart(){
+  const {c,t}=totals();try{payUI();stepState()}catch(e){}
+  $('cartbtn').hidden=!c;$('cartcount').textContent=c;$('carttotal').textContent=peso(t);$('sum').textContent=peso(t);
+  const ks=Object.keys(cart);
+  $('lines').innerHTML=ks.length?ks.map(k=>{const p=items.find(x=>x.name===k);return `<div class="line"><span class="n">${esc(k)}<br><small>${peso(p.price)} each</small></span><span class="s">${peso(p.price*cart[k])}</span>
+    <span class="ctl">${control(p)}<button class="rm" data-rm="${p.id}">Remove</button></span></div>`}).join('')
+    :'<p class="empty">Your order is empty. Add a few things your pet will love.</p>';
+}
+function orderText(){
+  const {t}=totals();const how=document.querySelector('input[name=how]:checked').value;
+  const pay=document.querySelector('input[name=pay]:checked').value;
+  const no='BP-'+new Date().toISOString().slice(2,16).replace(/\D/g,'');
+  const ls=Object.keys(cart).map(k=>{const p=items.find(x=>x.name===k);return `• ${cart[k]} x ${k} @ ${peso(p.price)} = ${peso(p.price*cart[k])}`});
+  const nt=$('nt').value.trim();
+  return [`NEW ORDER ${no} – Bunnypot's Pet Shop`,'','Selected items:',...ls,'',`Subtotal: ${peso(t)}`,
+   how==='Delivery'?'Shipping: free within Terraverde Residences; otherwise customer books Lalamove and pays on arrival (or store books and adds fee to invoice if requested)':'',
+   '',`Mode of payment: ${payLine()}`,`Pick-up or delivery: ${how}`,`Notes: ${nt||'None'}`].filter((x,i,a)=>x!==''||a[i-1]!=='').join('\n').trim();
+}
+function openSlip(o){$('slip').classList.toggle('open',o);$('slip').setAttribute('aria-hidden',!o);$('shade').hidden=!o;if(o)$('close').focus()}
+
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.inc)change(b.dataset.inc,1);
+  else if(b.dataset.dec)change(b.dataset.dec,-1);
+  else if(b.dataset.rm){const p=items.find(x=>x.id===b.dataset.rm);delete cart[p.name];save();refreshCard(p);renderCart()}
+  else if(b.dataset.c){cat=b.dataset.c;limit=60;document.querySelectorAll('.chip').forEach(x=>x.setAttribute('aria-pressed',x===b));render()}
+});
+$('q').addEventListener('input',()=>{limit=60;render()});
+$('sort').addEventListener('change',render);
+$('more').addEventListener('click',()=>{limit+=60;render()});
+$('cartbtn').addEventListener('click',()=>openSlip(true));
+$('close').addEventListener('click',()=>openSlip(false));
+$('shade').addEventListener('click',()=>openSlip(false));
+document.addEventListener('keydown',e=>{if(e.key==='Escape')openSlip(false)});
+document.querySelectorAll('input[name=how]').forEach(r=>r.addEventListener('change',()=>{$('delinfo').hidden=document.querySelector('input[name=how]:checked').value!=='Delivery'}));
+function payLine(){
+  const pay=document.querySelector('input[name=pay]:checked').value;
+  if(pay!=='Cash')return pay;
+  if(document.querySelector('input[name=cash]:checked').value==='exact')return 'Cash – exact amount';
+  const a=parseFloat($('ca').value),{t}=totals();
+  return `Cash – will pay with ${peso(a)} (change: ${peso(a-t)})`;
+}
+const EPAY={'GCash':'We\'ll send you our GCash details on Messenger after you send your order.','Maya':'We\'ll send you our Maya details on Messenger after you send your order.','Credit Card':'We\'ll send you our credit/debit card payment instructions on Messenger after you send your order.'};
+function payUI(){
+  const pay=document.querySelector('input[name=pay]:checked')?.value;
+  $('cashinfo').hidden=pay!=='Cash';
+  $('epayinfo').hidden=!EPAY[pay];$('epayinfo').textContent=EPAY[pay]||'';
+  $('cashamt').hidden=document.querySelector('input[name=cash]:checked').value!=='amount';
+  const a=parseFloat($('ca').value),{t}=totals();
+  $('change').textContent=!isNaN(a)&&a>=t&&t>0?`Your change: ${peso(a-t)}`:'';
+}
+document.querySelectorAll('input[name=pay],input[name=cash]').forEach(r=>r.addEventListener('change',payUI));
+$('ca').addEventListener('input',payUI);
+function stepState(){
+  const {c}=totals();const done=$('done').classList.contains('show');
+  const cur=done?3:(c?2:1);
+  for(const id of ['steps','steps2'])document.querySelectorAll('#'+id+' li').forEach(li=>{const s=+li.dataset.s;li.classList.toggle('on',s===cur);li.classList.toggle('ok',s<cur)});
+}
+function nextSteps(){
+  const pay=document.querySelector('input[name=pay]:checked').value,how=document.querySelector('input[name=how]:checked').value;
+  $('nx-pay').textContent={'GCash':' and our GCash details','Maya':' and our Maya details','Credit Card':' and our card payment instructions','Bank Transfer':' and our bank transfer details'}[pay]||'';
+  $('nx-del').innerHTML=how==='Delivery'
+    ?'<span><b>Delivery:</b> free within Terraverde Residences. For other areas, book a Lalamove once we tell you your order is ready, and pay the rider on arrival.</span>'
+    :'<span><b>Pick-up:</b> come by once we confirm your order is ready'+(pay==='Cash'?' and pay in cash at the store':'')+'.</span>';
+}
+$('form').addEventListener('submit',async e=>{
+  e.preventDefault();
+  let msg='';
+  if(!Object.keys(cart).length)msg='Add at least one product first.';
+  else if(!document.querySelector('input[name=pay]:checked'))msg='Please choose a mode of payment.';
+  else if(document.querySelector('input[name=pay]:checked').value==='Cash'&&document.querySelector('input[name=cash]:checked').value==='amount'&&!(parseFloat($('ca').value)>=totals().t))msg='Please enter the cash amount you\'ll pay with (at least the subtotal).';
+  $('err').textContent=msg;if(msg)return;
+  const go=$('go');go.disabled=true;go.textContent='Checking stock…';$('done').classList.remove('show');
+  try{await load()}catch(err){}
+  go.disabled=false;go.textContent='Check stock & send on Messenger';
+  const ch=reconcile();render();renderCart();showChanges(ch);
+  if(ch.length){$('err').textContent='Please review the changes above, then tap the button again.';$('warn').scrollIntoView({block:'nearest'});return}
+  if(!Object.keys(cart).length){$('err').textContent='Add at least one product first.';return}
+  if(document.querySelector('input[name=pay]:checked').value==='Cash'&&document.querySelector('input[name=cash]:checked').value==='amount'&&!(parseFloat($('ca').value)>=totals().t)){$('err').textContent='Your subtotal changed. Please check the cash amount you\'ll pay with.';payUI();return}
+  const text=orderText();$('otext').value=text;
+  try{await navigator.clipboard.writeText(text)}catch(err){$('otext').select()}
+  nextSteps();$('done').classList.add('show');$('mlink').href=MESSENGER;stepState();$('done').scrollIntoView({block:'nearest'});
+});
+}
+</script>
+</body>
+</html>
