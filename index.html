@@ -222,7 +222,7 @@ const catOf=n=>CATS.find(([,r])=>r.test(n))[0];
 const hid=s=>{let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))|0;return 'p'+(h>>>0).toString(36)};
 let updated='';
 /* Live stock from the Google Sheet (Apps Script web app). Leave empty to use products.json only. */
-const FEED_URL='';
+const FEED_URL='https://script.google.com/macros/s/AKfycbyFfu1S3gsnQNmEPgPckdfYFWtl4PAL9B9AVMU-hTBlryW4Bpy0ITJ140_ijgck_eWT/exec?feed=products';
 async function getStock(){
   if(FEED_URL){
     try{const r=await fetch(FEED_URL+(FEED_URL.includes('?')?'&':'?')+'t='+Date.now(),{cache:'no-store'});
