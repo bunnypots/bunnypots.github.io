@@ -101,6 +101,18 @@ form textarea{min-height:76px;resize:vertical}
 .next{margin:12px 0 0;padding-left:0;list-style:none;counter-reset:n}
 .next li{counter-increment:n;display:grid;grid-template-columns:30px minmax(0,1fr);gap:8px;align-items:start;margin:10px 0}
 .next li::before{content:counter(n);width:28px;height:28px;border-radius:50%;background:var(--pink);color:#fff;display:grid;place-items:center;font-weight:800;font-family:Fredoka,sans-serif}
+.steps .sm{display:none}
+#steps2{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:600px){
+ header{padding:12px 16px}
+ header h1{font-size:24px}
+ header p{font-size:14px;margin:2px 0 10px}
+ .steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;overflow:visible}
+ .steps li{flex:none;flex-direction:column;gap:4px;padding:8px 4px;text-align:center;font-size:12.5px;line-height:1.2;border-radius:12px}
+ #steps2 li{flex-direction:row;justify-content:center}
+ .steps .lg{display:none}.steps .sm{display:inline}
+ .steps b{width:24px;height:24px}
+}
 .go{width:100%;height:54px;margin-top:18px;border:0;border-radius:14px;background:#0a7cff;color:#fff;font-weight:800;font-size:17px}
 .done{display:none;margin-top:14px;padding:14px;border-radius:14px;background:var(--tint);font-size:15px}
 .done.show{display:block}
@@ -118,16 +130,16 @@ footer{max-width:1240px;margin:0 auto;padding:0 max(5vw,16px) 100px;font-size:13
     <div>
       <h1>Shop online</h1>
       <p>Pick your pet's favourites, then send your order to us on Messenger.</p>
-      <div class="search"><input id="q" type="search" placeholder="Search food, treats, litter, meds…" aria-label="Search products"></div>
+      <div class="search"><input id="q" type="search" placeholder="Search products…" aria-label="Search products"></div>
     </div>
   </div>
 </header>
 <main>
   <ol class="steps" id="steps" aria-label="How to order">
-    <li data-s="1"><b>1</b>Add items to your order</li>
-    <li data-s="2"><b>2</b>Choose payment &amp; pick-up or delivery</li>
-    <li data-s="3"><b>3</b>Send your order on Messenger</li>
-    <li data-s="4"><b>4</b>Wait for our confirmation &amp; invoice</li>
+    <li data-s="1"><b>1</b><span class="lg">Add items to your order</span><span class="sm">Add items</span></li>
+    <li data-s="2"><b>2</b><span class="lg">Choose payment &amp; pick-up or delivery</span><span class="sm">Details</span></li>
+    <li data-s="3"><b>3</b><span class="lg">Send your order on Messenger</span><span class="sm">Send</span></li>
+    <li data-s="4"><b>4</b><span class="lg">Wait for our confirmation &amp; invoice</span><span class="sm">Confirm</span></li>
   </ol>
   <div class="chips" id="chips" role="toolbar" aria-label="Categories"></div>
   <div class="bar"><span id="count">Loading products…</span>
@@ -142,7 +154,7 @@ footer{max-width:1240px;margin:0 auto;padding:0 max(5vw,16px) 100px;font-size:13
 <aside class="slip" id="slip" aria-label="Your order" aria-hidden="true">
   <header><h2>Your order</h2><button class="x" id="close" aria-label="Close order">×</button></header>
   <div class="slipbody">
-    <ol class="steps" id="steps2" aria-label="Order progress" style="flex-wrap:wrap"><li data-s="1" style="flex-basis:120px"><b>1</b>Items</li><li data-s="2" style="flex-basis:120px"><b>2</b>Details</li><li data-s="3" style="flex-basis:120px"><b>3</b>Send</li></ol>
+    <ol class="steps" id="steps2" aria-label="Order progress"><li data-s="1" ><b>1</b>Items</li><li data-s="2" ><b>2</b>Details</li><li data-s="3" ><b>3</b>Send</li></ol>
     <div class="warn" id="warn" hidden role="status"></div>
     <div id="lines"></div>
     <div class="total"><span>Subtotal</span><span id="sum">₱0</span></div>
