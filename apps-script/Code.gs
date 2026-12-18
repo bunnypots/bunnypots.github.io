@@ -129,7 +129,38 @@ function checkMail() {
     customers: loadLatest_(CUSTOMER_SUBJECT, 'LAST_CUSTOMER_MSG', loadCustomerCsv_)
   };
   try { r.links = learnLinks_(); } catch (e) { r.links = 'error: ' + e.message; }
+  try { r.tidy = tidyFeedEmails_(); } catch (e) { r.tidy = 'error: ' + e.message; }
   return r;
+}
+
+var FEED_LABEL = 'Shop feeds';
+var FEED_KEEP_DAYS = 7;
+
+/** Keeps the inbox clean: QuickBooks report emails (stock feed and customer list) get the
+ *  "Shop feeds" label and leave the inbox once read by this script; copies older than 7 days go
+ *  to Trash (Gmail empties Trash after 30 days). Only emails with these report subjects and a CSV
+ *  attachment are touched; nothing else in the mailbox is changed. */
+function tidyFeedEmails_() {
+  var label = GmailApp.getUserLabelByName(FEED_LABEL) || GmailApp.createLabel(FEED_LABEL);
+  var q = '(subject:"' + STOCK_SUBJECT + '" OR subject:"' + CUSTOMER_SUBJECT + '") has:attachment';
+  var archived = 0, trashed = 0;
+  var inbox = GmailApp.search(q + ' in:inbox', 0, 100);
+  if (inbox.length) {
+    label.addToThreads(inbox);
+    GmailApp.moveThreadsToArchive(inbox);
+    archived = inbox.length;
+  }
+  var cutoff = Date.now() - FEED_KEEP_DAYS * 864e5;
+  GmailApp.search(q + ' older_than:' + FEED_KEEP_DAYS + 'd', 0, 100).forEach(function (t) {
+    t.getMessages().forEach(function (m) {
+      var subj = m.getSubject();
+      if (m.isInTrash() || m.getDate().getTime() > cutoff) return;
+      if (subj.indexOf(STOCK_SUBJECT) === -1 && subj.indexOf(CUSTOMER_SUBJECT) === -1) return;
+      m.moveToTrash();
+      trashed++;
+    });
+  });
+  return archived + ' archived, ' + trashed + ' old trashed';
 }
 
 function loadLatest_(subject, propKey, loader) {
