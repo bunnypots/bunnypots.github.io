@@ -552,15 +552,39 @@ function qboTermId_() {
   return t ? t.Id : null;
 }
 
-/** Next YYYYMMDD-NNN number, continuing from today's invoices already in QuickBooks. */
+/** Next YYYYMMDD-NNN number. Uses the highest of: today's invoices in QuickBooks and the last
+ *  number this script handed out today (QuickBooks search can lag a few seconds after saving),
+ *  then skips any number QuickBooks already has. */
 function qboNextDocNumber_(dateIso, prefix) {
+  var props = qboProps_(), max = 0;
   var inv = qboQuery_("select DocNumber from Invoice where TxnDate = '" + dateIso + "' maxresults 1000").Invoice || [];
-  var max = 0;
   inv.forEach(function (x) {
     var m = String(x.DocNumber || '').match(new RegExp('^' + prefix + '-(\\d+)$'));
     if (m) max = Math.max(max, Number(m[1]));
   });
-  return prefix + '-' + ('00' + (max + 1)).slice(-3);
+  max = Math.max(max, Number(props.getProperty('LASTDOC_' + prefix) || 0));
+  for (var n = max + 1; n < max + 50; n++) {
+    var doc = prefix + '-' + ('00' + n).slice(-3);
+    if (!(qboQuery_("select Id from Invoice where DocNumber = '" + doc + "'").Invoice || []).length) {
+      props.setProperty('LASTDOC_' + prefix, String(n));
+      return doc;
+    }
+  }
+  throw new Error('Could not find a free invoice number for ' + prefix);
+}
+
+/** Customer names to match against: the Customers sheet plus a live QuickBooks lookup, so
+ *  customers added today (before the next customer-list email) still match. */
+function customerCandidates_(name, sheetList) {
+  var list = sheetList.slice();
+  try {
+    var first = String(name).trim().split(/\s+/)[0] || '';
+    if (first) {
+      var r = qboQuery_("select DisplayName from Customer where DisplayName like '" + qboEsc_(first) + "%' maxresults 1000").Customer || [];
+      r.forEach(function (c) { if (list.indexOf(c.DisplayName) < 0) list.push(c.DisplayName); });
+    }
+  } catch (e) { /* fall back to the sheet list */ }
+  return list;
 }
 
 function addrLines_(c, name) {
@@ -610,7 +634,7 @@ function saveOrdersToQuickBooks() {
                    SalesItemLineDetail: { ItemRef: { value: it.Id }, Qty: oi.qty, UnitPrice: oi.price } });
     });
     total = Math.round(total * 100) / 100;
-    var match = matchCustomer_(name, customers), custName, issue = '';
+    var match = matchCustomer_(name, customerCandidates_(name, customers)), custName, issue = '';
     if (match.status === 'match') custName = match.customer;
     else {
       custName = REVIEW_CUSTOMER;
