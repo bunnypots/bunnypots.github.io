@@ -173,7 +173,7 @@ footer{max-width:1240px;margin:0 auto;padding:0 max(5vw,16px) 100px;font-size:13
       </div>
       <div class="info" id="cashinfo" hidden>
         <strong>Paying in cash?</strong> Let us know so we can prepare your change.
-        <div class="seg" style="margin-top:8px"><label><input type="radio" name="cash" value="exact" checked> Exact amount</label><label><input type="radio" name="cash" value="amount"> I'll pay with…</label></div>
+        <div class="seg" style="margin-top:8px"><label><input type="radio" name="cash" value="exact"> Exact amount</label><label><input type="radio" name="cash" value="amount"> I'll pay with…</label></div>
         <div id="cashamt" hidden><label for="ca">Amount you'll hand over (₱)</label><input id="ca" type="number" inputmode="decimal" min="0" step="1" placeholder="e.g. 1000"><div id="change" class="note" style="margin:6px 0 0"></div></div>
       </div>
       <div class="info" id="epayinfo" hidden></div>
@@ -344,10 +344,11 @@ $('close').addEventListener('click',()=>openSlip(false));
 $('shade').addEventListener('click',()=>openSlip(false));
 document.addEventListener('keydown',e=>{if(e.key==='Escape')openSlip(false)});
 document.querySelectorAll('input[name=how]').forEach(r=>r.addEventListener('change',()=>{$('delinfo').hidden=document.querySelector('input[name=how]:checked').value!=='Delivery'}));
+const cashSel=()=>(document.querySelector('input[name=cash]:checked')||{}).value||'';
 function payLine(){
   const pay=document.querySelector('input[name=pay]:checked').value;
   if(pay!=='Cash')return pay;
-  if(document.querySelector('input[name=cash]:checked').value==='exact')return 'Cash – exact amount';
+  if(cashSel()==='exact')return 'Cash – exact amount';
   const a=parseFloat($('ca').value),{t}=totals();
   return `Cash – will pay with ${peso(a)} (change: ${peso(a-t)})`;
 }
@@ -356,7 +357,7 @@ function payUI(){
   const pay=document.querySelector('input[name=pay]:checked')?.value;
   $('cashinfo').hidden=pay!=='Cash';
   $('epayinfo').hidden=!EPAY[pay];$('epayinfo').textContent=EPAY[pay]||'';
-  $('cashamt').hidden=document.querySelector('input[name=cash]:checked').value!=='amount';
+  $('cashamt').hidden=cashSel()!=='amount';
   const a=parseFloat($('ca').value),{t}=totals();
   $('change').textContent=!isNaN(a)&&a>=t&&t>0?`Your change: ${peso(a-t)}`:'';
 }
@@ -379,8 +380,9 @@ $('form').addEventListener('submit',async e=>{
   let msg='';
   if(!Object.keys(cart).length)msg='Add at least one product first.';
   else if(!document.querySelector('input[name=pay]:checked'))msg='Please choose a mode of payment.';
+  else if(document.querySelector('input[name=pay]:checked').value==='Cash'&&!cashSel())msg='For cash, please choose Exact amount or enter the amount you\'ll pay with.';
   else if(!document.querySelector('input[name=how]:checked'))msg='Please choose Delivery or Pick-up.';
-  else if(document.querySelector('input[name=pay]:checked').value==='Cash'&&document.querySelector('input[name=cash]:checked').value==='amount'&&!(parseFloat($('ca').value)>=totals().t))msg='Please enter the cash amount you\'ll pay with (at least the subtotal).';
+  else if(document.querySelector('input[name=pay]:checked').value==='Cash'&&cashSel()==='amount'&&!(parseFloat($('ca').value)>=totals().t))msg='Please enter the cash amount you\'ll pay with (at least the subtotal).';
   $('err').textContent=msg;if(msg)return;
   const go=$('go');go.disabled=true;go.textContent='Checking stock…';$('done').classList.remove('show');
   try{await load()}catch(err){}
@@ -388,7 +390,7 @@ $('form').addEventListener('submit',async e=>{
   const ch=reconcile();render();renderCart();showChanges(ch);
   if(ch.length){$('err').textContent='Please review the changes above, then tap the button again.';$('warn').scrollIntoView({block:'nearest'});return}
   if(!Object.keys(cart).length){$('err').textContent='Add at least one product first.';return}
-  if(document.querySelector('input[name=pay]:checked').value==='Cash'&&document.querySelector('input[name=cash]:checked').value==='amount'&&!(parseFloat($('ca').value)>=totals().t)){$('err').textContent='Your subtotal changed. Please check the cash amount you\'ll pay with.';payUI();return}
+  if(document.querySelector('input[name=pay]:checked').value==='Cash'&&cashSel()==='amount'&&!(parseFloat($('ca').value)>=totals().t)){$('err').textContent='Your subtotal changed. Please check the cash amount you\'ll pay with.';payUI();return}
   const text=orderText();$('otext').value=text;
   try{await navigator.clipboard.writeText(text)}catch(err){$('otext').select()}
   nextSteps();
