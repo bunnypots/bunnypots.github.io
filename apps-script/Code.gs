@@ -73,11 +73,15 @@ function onSheetEdit(e) {
   if (!lock.tryLock(30000)) return;
   try {
     if (name === 'Orders' && e.range.getColumn() <= 2 && e.range.getRow() >= 2) {
-      prepareInvoices();
+      if (qboConnected_()) saveOrdersToQuickBooks(); else prepareInvoices();
     } else if (name === 'Settings' && e.range.getColumn() === 2) {
       var label = sh.getRange(e.range.getRow(), 1).getValue();
       if (e.range.getValue() !== true) return;
       if (label === 'Mark Ready orders as imported') markImported();
+      if (label === 'Connect QuickBooks') {
+        var url = qboAuthUrl_();
+        setting_('QuickBooks connection', '=HYPERLINK("' + url + '","Click here to connect QuickBooks (link works for 1 hour)")');
+      }
       if (label === 'Check QuickBooks emails now') {
         var r = checkMail();
         setting_('Last message', 'Stock: ' + r.stock + ' | Customers: ' + r.customers);
@@ -420,4 +424,271 @@ function markImported() {
   });
   rebuildImport_();
   setting_('Last message', n + ' order(s) marked as imported — ' + stamp);
+}
+
+/* ============================================================ QuickBooks API (saves invoices automatically)
+ * One-time setup:
+ *  1. Apps Script > Project Settings > Script properties: add QBO_CLIENT_ID and QBO_CLIENT_SECRET
+ *     (from developer.intuit.com > Keys and credentials > Production).
+ *  2. In the sheet's Settings tab tick "Connect QuickBooks", click the link that appears and approve.
+ */
+var QBO_DISCOVERY = 'https://developer.api.intuit.com/.well-known/openid_configuration';
+var QBO_API = 'https://quickbooks.api.intuit.com/v3/company/';
+var QBO_MINOR = '75';
+
+function qboProps_() { return PropertiesService.getScriptProperties(); }
+function qboRedirect_() { return 'https://script.google.com/macros/d/' + ScriptApp.getScriptId() + '/usercallback'; }
+
+function qboDiscovery_() {
+  var c = CacheService.getScriptCache(), hit = c.get('qbo_disc');
+  if (hit) return JSON.parse(hit);
+  var d = JSON.parse(UrlFetchApp.fetch(QBO_DISCOVERY).getContentText());
+  c.put('qbo_disc', JSON.stringify(d), 21600);
+  return d;
+}
+
+function qboConnected_() {
+  var p = qboProps_();
+  return !!(p.getProperty('QBO_REFRESH') && p.getProperty('QBO_REALM'));
+}
+
+/** Builds the "Connect QuickBooks" link (shown in Settings). */
+function qboAuthUrl_() {
+  var p = qboProps_(), id = p.getProperty('QBO_CLIENT_ID');
+  if (!id || !p.getProperty('QBO_CLIENT_SECRET')) throw new Error('Add QBO_CLIENT_ID and QBO_CLIENT_SECRET in Apps Script > Project Settings > Script properties first.');
+  var state = ScriptApp.newStateToken().withMethod('qboCallback').withTimeout(3600).createToken();
+  return qboDiscovery_().authorization_endpoint + '?client_id=' + encodeURIComponent(id) +
+    '&response_type=code&scope=' + encodeURIComponent('com.intuit.quickbooks.accounting') +
+    '&redirect_uri=' + encodeURIComponent(qboRedirect_()) + '&state=' + encodeURIComponent(state);
+}
+
+/** Intuit sends the browser back here after you approve the connection. */
+function qboCallback(request) {
+  var code = request.parameter.code, realm = request.parameter.realmId;
+  if (!code || !realm) return HtmlService.createHtmlOutput('<h3>QuickBooks was not connected.</h3><p>' + (request.parameter.error || 'No approval code received.') + '</p>');
+  var tok = qboToken_({ grant_type: 'authorization_code', code: code, redirect_uri: qboRedirect_() });
+  qboProps_().setProperty('QBO_REALM', realm);
+  var info = '';
+  try { info = qboGet_('companyinfo/' + realm).CompanyInfo.CompanyName; } catch (e) {}
+  setting_('QuickBooks connection', 'Connected' + (info ? ' to ' + info : '') + ' — ' + Utilities.formatDate(new Date(), TZ, 'd MMM yyyy, h:mm a'));
+  return HtmlService.createHtmlOutput('<h2 style="font-family:sans-serif">QuickBooks connected' + (info ? ' to ' + info : '') + '.</h2><p style="font-family:sans-serif">You can close this tab. New online orders will now be saved as invoices automatically.</p>');
+}
+
+function qboToken_(form) {
+  var p = qboProps_();
+  var basic = Utilities.base64Encode(p.getProperty('QBO_CLIENT_ID') + ':' + p.getProperty('QBO_CLIENT_SECRET'));
+  var res = UrlFetchApp.fetch(qboDiscovery_().token_endpoint, {
+    method: 'post', payload: form, muteHttpExceptions: true,
+    headers: { Authorization: 'Basic ' + basic, Accept: 'application/json' }
+  });
+  var body = JSON.parse(res.getContentText() || '{}');
+  if (res.getResponseCode() !== 200) {
+    if (body.error === 'invalid_grant') {
+      p.deleteProperty('QBO_REFRESH');
+      setting_('QuickBooks connection', 'DISCONNECTED — tick "Connect QuickBooks" to reconnect.');
+    }
+    throw new Error('QuickBooks sign-in failed: ' + (body.error_description || body.error || res.getResponseCode()));
+  }
+  p.setProperties({ QBO_ACCESS: body.access_token, QBO_REFRESH: body.refresh_token,
+                    QBO_EXPIRES: String(Date.now() + (body.expires_in - 120) * 1000) });
+  return body.access_token;
+}
+
+function qboAccess_() {
+  var p = qboProps_();
+  if (p.getProperty('QBO_ACCESS') && Number(p.getProperty('QBO_EXPIRES')) > Date.now()) return p.getProperty('QBO_ACCESS');
+  if (!p.getProperty('QBO_REFRESH')) throw new Error('QuickBooks is not connected.');
+  return qboToken_({ grant_type: 'refresh_token', refresh_token: p.getProperty('QBO_REFRESH') });
+}
+
+function qboCall_(method, path, body) {
+  var url = QBO_API + qboProps_().getProperty('QBO_REALM') + '/' + path + (path.indexOf('?') >= 0 ? '&' : '?') + 'minorversion=' + QBO_MINOR;
+  var opt = { method: method, muteHttpExceptions: true, contentType: 'application/json',
+              headers: { Authorization: 'Bearer ' + qboAccess_(), Accept: 'application/json' } };
+  if (body) opt.payload = JSON.stringify(body);
+  var res = UrlFetchApp.fetch(url, opt);
+  var code = res.getResponseCode(), text = res.getContentText();
+  if (code === 401) { qboProps_().deleteProperty('QBO_EXPIRES'); opt.headers.Authorization = 'Bearer ' + qboAccess_(); res = UrlFetchApp.fetch(url, opt); code = res.getResponseCode(); text = res.getContentText(); }
+  if (code >= 300) {
+    var tid = (res.getAllHeaders() || {})['intuit_tid'] || '';
+    var msg = text;
+    try { var f = JSON.parse(text).Fault.Error[0]; msg = f.Message + (f.Detail ? ': ' + f.Detail : ''); } catch (e) {}
+    throw new Error('QuickBooks error ' + code + ' — ' + msg + (tid ? ' (intuit_tid ' + tid + ')' : ''));
+  }
+  return JSON.parse(text);
+}
+function qboGet_(path) { return qboCall_('get', path); }
+function qboQuery_(sql) { return (qboGet_('query?query=' + encodeURIComponent(sql)).QueryResponse) || {}; }
+function qboEsc_(s) { return String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"); }
+
+function qboCustomer_(displayName) {
+  var r = qboQuery_("select * from Customer where DisplayName = '" + qboEsc_(displayName) + "'");
+  return (r.Customer || [])[0] || null;
+}
+
+function qboItem_(fullName, leafName) {
+  var c = CacheService.getScriptCache(), key = 'item_' + Utilities.base64EncodeWebSafe(fullName).slice(0, 200);
+  var hit = c.get(key);
+  if (hit) return JSON.parse(hit);
+  var items = qboQuery_("select Id, Name, FullyQualifiedName from Item where Name = '" + qboEsc_(leafName) + "'").Item || [];
+  var it = items.filter(function (x) { return x.FullyQualifiedName === fullName; })[0] || (items.length === 1 ? items[0] : null);
+  if (it) c.put(key, JSON.stringify({ Id: it.Id, Name: it.Name }), 21600);
+  return it;
+}
+
+function qboTermId_() {
+  var c = CacheService.getScriptCache(), hit = c.get('term_due');
+  if (hit) return hit;
+  var t = (qboQuery_("select Id from Term where Name = '" + qboEsc_(TERMS) + "'").Term || [])[0];
+  if (t) c.put('term_due', t.Id, 21600);
+  return t ? t.Id : null;
+}
+
+/** Next YYYYMMDD-NNN number, continuing from today's invoices already in QuickBooks. */
+function qboNextDocNumber_(dateIso, prefix) {
+  var inv = qboQuery_("select DocNumber from Invoice where TxnDate = '" + dateIso + "' maxresults 1000").Invoice || [];
+  var max = 0;
+  inv.forEach(function (x) {
+    var m = String(x.DocNumber || '').match(new RegExp('^' + prefix + '-(\\d+)$'));
+    if (m) max = Math.max(max, Number(m[1]));
+  });
+  return prefix + '-' + ('00' + (max + 1)).slice(-3);
+}
+
+function addrLines_(c, name) {
+  var lines = [name];
+  var a = c && c.BillAddr;
+  if (a) {
+    ['Line1', 'Line2', 'Line3', 'Line4'].forEach(function (k) { if (a[k] && a[k] !== name) lines.push(a[k]); });
+    var cityLine = [a.City, a.CountrySubDivisionCode, a.PostalCode].filter(Boolean).join(' ');
+    if (cityLine) lines.push(cityLine);
+  }
+  return lines;
+}
+
+/** Saves every new order row in the Orders sheet as a QuickBooks invoice. */
+function saveOrdersToQuickBooks() {
+  var ss = ss_(), orders = ss.getSheetByName('Orders'), last = orders.getLastRow();
+  if (last < 2) return 0;
+  var products = {};
+  var pv = ss.getSheetByName('Products');
+  if (pv.getLastRow() > 1) pv.getRange(2, 1, pv.getLastRow() - 1, 6).getValues().forEach(function (r) {
+    if (r[1]) products[norm_(r[1])] = { full: String(r[0]), name: String(r[1]), desc: String(r[3] || r[1]) };
+  });
+  var cv = ss.getSheetByName('Customers');
+  var customers = cv.getLastRow() > 1 ? cv.getRange(2, 1, cv.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]); }).filter(String) : [];
+  var props = qboProps_(), now = new Date();
+  var dateIso = Utilities.formatDate(now, TZ, 'yyyy-MM-dd'), prefix = Utilities.formatDate(now, TZ, 'yyyyMMdd');
+  var saved = 0, fix = 0;
+  orders.getRange(2, 1, last - 1, ORDER_COLS.length).getValues().forEach(function (r, i) {
+    var rowNo = i + 2, name = String(r[0]).trim(), text = String(r[1]), status = String(r[6]);
+    if (!name || !text || /^(Ready|Imported|Saved)/.test(status)) return;
+    var order = parseOrder_(text);
+    if (order.orderNo && props.getProperty('DONE_' + order.orderNo)) {
+      orders.getRange(rowNo, 3, 1, 6).setValues([[order.orderNo, '', props.getProperty('DONE_' + order.orderNo), '', 'Saved (duplicate message ignored)', '']]);
+      return;
+    }
+    var problems = [];
+    if (!order.items.length) problems.push('No items found in the order message.');
+    var lines = [], total = 0;
+    order.items.forEach(function (oi) {
+      var p = products[norm_(oi.name)];
+      if (!p) { problems.push('Item not found in Products: "' + oi.name + '"'); return; }
+      var it = qboItem_(p.full, p.name);
+      if (!it) { problems.push('Item not found in QuickBooks: "' + p.full + '"'); return; }
+      var amount = Math.round(oi.qty * oi.price * 100) / 100;
+      total += amount;
+      lines.push({ DetailType: 'SalesItemLineDetail', Amount: amount, Description: p.desc || p.name,
+                   SalesItemLineDetail: { ItemRef: { value: it.Id }, Qty: oi.qty, UnitPrice: oi.price } });
+    });
+    total = Math.round(total * 100) / 100;
+    var match = matchCustomer_(name, customers), custName, issue = '';
+    if (match.status === 'match') custName = match.customer;
+    else {
+      custName = REVIEW_CUSTOMER;
+      issue = match.status === 'duplicate'
+        ? 'Duplicate name: "' + name + '" matches ' + match.candidates.length + ' customers (' + match.candidates.join(', ') + '). Please select the correct customer.'
+        : 'No Match on record: Messenger name "' + name + '" not found in Customer list. Please verify the customer and update the invoice.';
+    }
+    var cust = null;
+    if (!problems.length) {
+      cust = qboCustomer_(custName);
+      if (!cust) problems.push('Customer "' + custName + '" not found in QuickBooks.');
+    }
+    if (problems.length) {
+      orders.getRange(rowNo, 3, 1, 6).setValues([[order.orderNo, custName, '', total, 'Needs fixing', problems.concat(issue ? [issue] : []).join('\n')]]);
+      fix++;
+      return;
+    }
+    try {
+      var docNumber = qboNextDocNumber_(dateIso, prefix);
+      var bill = addrLines_(match.status === 'match' ? cust : null, match.status === 'match' ? (cust.FullyQualifiedName || cust.DisplayName) : REVIEW_CUSTOMER);
+      bill = bill.slice(0, 4).concat([paymentLine_(order.payment, total)]);
+      var billAddr = {};
+      bill.forEach(function (l, k) { billAddr['Line' + (k + 1)] = String(l).slice(0, 500); });
+      var inv = {
+        CustomerRef: { value: cust.Id }, DocNumber: docNumber, TxnDate: dateIso, DueDate: dateIso,
+        Line: lines, BillAddr: billAddr,
+        CustomerMemo: { value: order.how === 'Delivery' ? NOTE_DELIVERY : NOTE_PICKUP },
+        PrivateNote: ['Online order ' + (order.orderNo || '(no order no.)'), order.how || 'Pick-up or delivery not stated',
+                      'Notes: ' + (order.notes || 'None'), 'Messenger name: ' + name].concat(issue ? [issue] : []).join(' | ').slice(0, 4000)
+      };
+      var term = qboTermId_();
+      if (term) inv.SalesTermRef = { value: term };
+      var res = qboCall_('post', 'invoice', inv).Invoice;
+      if (order.orderNo) props.setProperty('DONE_' + order.orderNo, res.DocNumber);
+      orders.getRange(rowNo, 3, 1, 6).setValues([[order.orderNo, custName, res.DocNumber, Number(res.TotalAmt), 'Saved in QuickBooks', issue]]);
+      saved++;
+    } catch (err) {
+      orders.getRange(rowNo, 3, 1, 6).setValues([[order.orderNo, custName, '', total, 'QuickBooks error', String(err.message || err)]]);
+      fix++;
+    }
+  });
+  if (saved || fix) setting_('Last message', saved + ' invoice(s) saved in QuickBooks' + (fix ? '; ' + fix + ' order(s) need attention (see column H)' : '') + ' — ' + Utilities.formatDate(new Date(), TZ, 'h:mm a'));
+  return saved;
+}
+
+/* ============================================================ orders from Messenger (via the Netlify relay) */
+
+/** The relay posts {key, name, text, mid} here for each new "NEW ORDER" message. */
+function doPost(e) {
+  var out = function (o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); };
+  var body = {};
+  try { body = JSON.parse(e.postData.contents); } catch (err) { return out({ ok: false, error: 'bad json' }); }
+  if (!body.key || body.key !== qboProps_().getProperty('RELAY_KEY')) return out({ ok: false, error: 'bad key' });
+  var name = String(body.name || '').trim(), text = String(body.text || '');
+  if (!/NEW ORDER/i.test(text)) return out({ ok: true, skipped: 'not an order' });
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    if (body.mid) {
+      if (qboProps_().getProperty('MID_' + body.mid)) return out({ ok: true, skipped: 'duplicate' });
+      qboProps_().setProperty('MID_' + body.mid, '1');
+    }
+    ss_().getSheetByName('Orders').appendRow([name || '(unknown Messenger name)', text]);
+    var n = qboConnected_() ? saveOrdersToQuickBooks() : (prepareInvoices(), 0);
+    return out({ ok: true, saved: n });
+  } finally { lock.releaseLock(); }
+}
+
+/** Adds the QuickBooks/relay rows to Settings (safe to run again). Run once after updating the code. */
+function setupQuickBooks() {
+  var st = ss_().getSheetByName('Settings');
+  var have = st.getRange(2, 1, Math.max(st.getLastRow() - 1, 1), 1).getValues().map(function (r) { return r[0]; });
+  var add = [
+    ['Connect QuickBooks', false, 'Tick to get the QuickBooks connection link (needs QBO_CLIENT_ID and QBO_CLIENT_SECRET in Script properties).'],
+    ['QuickBooks connection', 'Not connected', 'When connected, new orders are saved as QuickBooks invoices automatically (no CSV import needed).'],
+    ['Relay key', '', 'Secret for the Netlify relay (copy into Netlify as APPS_SCRIPT_KEY). Do not share.']
+  ].filter(function (r) { return have.indexOf(r[0]) < 0; });
+  if (add.length) {
+    var start = st.getLastRow() + 1;
+    st.getRange(start, 1, add.length, 3).setValues(add);
+    add.forEach(function (r, k) { if (r[1] === false) st.getRange(start + k, 2).insertCheckboxes(); });
+  }
+  var p = qboProps_();
+  if (!p.getProperty('RELAY_KEY')) p.setProperty('RELAY_KEY', Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, ''));
+  setting_('Relay key', p.getProperty('RELAY_KEY'));
+  if (qboConnected_()) setting_('QuickBooks connection', 'Connected');
+  UrlFetchApp.fetch(QBO_DISCOVERY);  // asks for permission to connect to outside services
+  return 'QuickBooks settings added';
 }
