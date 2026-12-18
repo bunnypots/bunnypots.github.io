@@ -124,10 +124,12 @@ function setting_(label, value) {
 
 /** Runs every 10 minutes. Loads the newest stock and customer emails if they are new. */
 function checkMail() {
-  return {
+  var r = {
     stock: loadLatest_(STOCK_SUBJECT, 'LAST_STOCK_MSG', loadStockCsv_),
     customers: loadLatest_(CUSTOMER_SUBJECT, 'LAST_CUSTOMER_MSG', loadCustomerCsv_)
   };
+  try { r.links = learnLinks_(); } catch (e) { r.links = 'error: ' + e.message; }
+  return r;
 }
 
 function loadLatest_(subject, propKey, loader) {
@@ -609,6 +611,8 @@ function saveOrdersToQuickBooks() {
   });
   var cv = ss.getSheetByName('Customers');
   var customers = cv.getLastRow() > 1 ? cv.getRange(2, 1, cv.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]); }).filter(String) : [];
+  var psids = orders.getRange(2, 9, last - 1, 1).getValues().map(function (r) { return String(r[0] || '').trim(); });
+  var links = readLinks_();
   var props = qboProps_(), now = new Date();
   var dateIso = Utilities.formatDate(now, TZ, 'yyyy-MM-dd'), prefix = Utilities.formatDate(now, TZ, 'yyyyMMdd');
   var saved = 0, fix = 0;
@@ -634,7 +638,18 @@ function saveOrdersToQuickBooks() {
                    SalesItemLineDetail: { ItemRef: { value: it.Id }, Qty: oi.qty, UnitPrice: oi.price } });
     });
     total = Math.round(total * 100) / 100;
-    var match = matchCustomer_(name, customerCandidates_(name, customers)), custName, issue = '';
+    var psid = psids[i], link = psid ? links[psid] : null, linkedCust = null, nameNote = '';
+    if (link && link.id) {
+      try { linkedCust = qboGet_('customer/' + link.id).Customer; } catch (e) { linkedCust = null; }
+      if (linkedCust && linkedCust.Active === false) linkedCust = null;
+    }
+    var match, custName, issue = '';
+    if (linkedCust) {
+      match = { status: 'match', customer: linkedCust.DisplayName, linked: true };
+      if (link.name && norm_(link.name) !== norm_(name)) nameNote = 'Messenger name changed (was "' + link.name + '"); matched by Messenger ID';
+    } else {
+      match = matchCustomer_(name, customerCandidates_(name, customers));
+    }
     if (match.status === 'match') custName = match.customer;
     else {
       custName = REVIEW_CUSTOMER;
@@ -644,7 +659,7 @@ function saveOrdersToQuickBooks() {
     }
     var cust = null;
     if (!problems.length) {
-      cust = qboCustomer_(custName);
+      cust = linkedCust || qboCustomer_(custName);
       if (!cust) problems.push('Customer "' + custName + '" not found in QuickBooks.');
     }
     if (problems.length) {
@@ -663,13 +678,21 @@ function saveOrdersToQuickBooks() {
         Line: lines, BillAddr: billAddr,
         CustomerMemo: { value: order.how === 'Delivery' ? NOTE_DELIVERY : NOTE_PICKUP },
         PrivateNote: ['Online order ' + (order.orderNo || '(no order no.)'), order.how || 'Pick-up or delivery not stated',
-                      'Notes: ' + (order.notes || 'None'), 'Messenger name: ' + name].concat(issue ? [issue] : []).join(' | ').slice(0, 4000)
+                      'Notes: ' + (order.notes || 'None'), 'Messenger name: ' + name].concat(nameNote ? [nameNote] : []).concat(issue ? [issue] : []).join(' | ').slice(0, 4000)
       };
       var term = qboTermId_();
       if (term) inv.SalesTermRef = { value: term };
       var res = qboCall_('post', 'invoice', inv).Invoice;
       if (order.orderNo) props.setProperty('DONE_' + order.orderNo, res.DocNumber);
-      orders.getRange(rowNo, 3, 1, 6).setValues([[order.orderNo, custName, res.DocNumber, Number(res.TotalAmt), 'Saved in QuickBooks', issue]]);
+      if (psid) {
+        if (match.status === 'match') {
+          saveLink_(psid, name, cust.Id, cust.DisplayName, match.linked ? null : 'Matched by name');
+          addToCustomerTab_(cust.DisplayName);
+        } else {
+          props.setProperty('PEND_' + res.Id, JSON.stringify({ psid: psid, name: name, doc: res.DocNumber }));
+        }
+      }
+      orders.getRange(rowNo, 3, 1, 6).setValues([[order.orderNo, custName, res.DocNumber, Number(res.TotalAmt), 'Saved in QuickBooks', [nameNote, issue].filter(String).join('\n')]]);
       saved++;
     } catch (err) {
       orders.getRange(rowNo, 3, 1, 6).setValues([[order.orderNo, custName, '', total, 'QuickBooks error', String(err.message || err)]]);
@@ -678,6 +701,76 @@ function saveOrdersToQuickBooks() {
   });
   if (saved || fix) setting_('Last message', saved + ' invoice(s) saved in QuickBooks' + (fix ? '; ' + fix + ' order(s) need attention (see column H)' : '') + ' — ' + Utilities.formatDate(new Date(), TZ, 'h:mm a'));
   return saved;
+}
+
+/* ============================================================ Messenger ID ↔ QuickBooks customer links */
+/* Each Messenger account has a permanent ID that stays the same when the person changes their
+ * Messenger name. Once a customer is known (matched by name, or you fix a "For Review" invoice in
+ * QuickBooks), the ID is linked to that QuickBooks customer and later orders follow the link. */
+
+function linksSheet_() {
+  var ss = ss_(), sh = ss.getSheetByName('Customer links');
+  if (!sh) {
+    sh = ss.insertSheet('Customer links');
+    sh.getRange(1, 1, 1, 6).setValues([['Messenger ID', 'Latest Messenger name', 'QuickBooks customer', 'QuickBooks customer ID', 'How linked', 'Last updated']])
+      .setFontWeight('bold').setBackground('#fdf1dc');
+    sh.setFrozenRows(1);
+    [170, 220, 240, 120, 300, 150].forEach(function (w, k) { sh.setColumnWidth(k + 1, w); });
+    sh.getRange('A:A').setNumberFormat('@');
+  }
+  return sh;
+}
+
+function readLinks_() {
+  var sh = linksSheet_(), out = {};
+  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 4).getValues().forEach(function (r, k) {
+    var id = String(r[0] || '').trim();
+    if (id) out[id] = { row: k + 2, name: String(r[1]), cust: String(r[2]), id: String(r[3] || '') };
+  });
+  return out;
+}
+
+/** Adds or updates one link. how = null keeps the existing "How linked" text. */
+function saveLink_(psid, name, custId, custName, how) {
+  var sh = linksSheet_(), links = readLinks_(), when = Utilities.formatDate(new Date(), TZ, 'd MMM yyyy, h:mm a');
+  var l = links[psid];
+  if (l) {
+    sh.getRange(l.row, 2, 1, 3).setValues([[name, custName, String(custId)]]);
+    if (how) sh.getRange(l.row, 5).setValue(how);
+    sh.getRange(l.row, 6).setValue(when);
+  } else {
+    sh.appendRow([psid, name, custName, String(custId), how || 'Linked', when]);
+  }
+}
+
+function addToCustomerTab_(displayName) {
+  var cv = ss_().getSheetByName('Customers');
+  var have = cv.getLastRow() > 1 ? cv.getRange(2, 1, cv.getLastRow() - 1, 1).getValues().map(function (r) { return norm_(r[0]); }) : [];
+  if (have.indexOf(norm_(displayName)) < 0) cv.appendRow([displayName, '', '', '']);
+}
+
+/** Runs every 10 minutes: when a "For Review" invoice has been changed to a real customer in
+ *  QuickBooks, remember that customer for the Messenger account that placed the order. */
+function learnLinks_() {
+  if (!qboConnected_()) return 0;
+  var props = qboProps_(), all = props.getProperties(), learned = 0;
+  Object.keys(all).forEach(function (k) {
+    if (k.indexOf('PEND_') !== 0) return;
+    var info = JSON.parse(all[k]), inv = null;
+    try { inv = qboGet_('invoice/' + k.slice(5)).Invoice; } catch (e) {
+      if (/not found|Object Not Found|6240|610/i.test(String(e.message))) props.deleteProperty(k);
+      return;
+    }
+    if (!inv) return;
+    var ref = inv.CustomerRef || {};
+    if (ref.name && ref.name !== REVIEW_CUSTOMER) {
+      saveLink_(info.psid, info.name, ref.value, ref.name, 'Learned from corrected invoice ' + (inv.DocNumber || info.doc));
+      addToCustomerTab_(ref.name);
+      props.deleteProperty(k);
+      learned++;
+    }
+  });
+  return learned;
 }
 
 /* ============================================================ orders from Messenger (via the Netlify relay) */
@@ -697,7 +790,9 @@ function doPost(e) {
       if (qboProps_().getProperty('MID_' + body.mid)) return out({ ok: true, skipped: 'duplicate' });
       qboProps_().setProperty('MID_' + body.mid, '1');
     }
-    ss_().getSheetByName('Orders').appendRow([name || '(unknown Messenger name)', text]);
+    var ord = ss_().getSheetByName('Orders');
+    ord.appendRow([name || '(unknown Messenger name)', text, '', '', '', '', '', '', String(body.psid || '')]);
+    if (ord.getRange(1, 9).getValue() !== 'Messenger ID') ord.getRange(1, 9).setValue('Messenger ID').setFontWeight('bold');
     var n = qboConnected_() ? saveOrdersToQuickBooks() : (prepareInvoices(), 0);
     return out({ ok: true, saved: n });
   } finally { lock.releaseLock(); }
