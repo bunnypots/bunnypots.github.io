@@ -179,7 +179,7 @@ footer{max-width:1240px;margin:0 auto;padding:0 max(5vw,16px) 100px;font-size:13
       <div class="info" id="epayinfo" hidden></div>
       <p class="note" style="margin:8px 0 0">Need a QR code to pay? Just ask us on Messenger and our admin will send it.</p>
       <label>Pick-up or delivery</label>
-      <div class="seg"><label><input type="radio" name="how" value="Delivery"> Delivery</label><label><input type="radio" name="how" value="Pick-up" checked> Pick-up</label></div>
+      <div class="seg"><label><input type="radio" name="how" value="Delivery"> Delivery</label><label><input type="radio" name="how" value="Pick-up"> Pick-up</label></div>
       <div class="info" id="delinfo" hidden><strong>Free delivery within Terraverde Residences.</strong> For other locations, delivery is by Lalamove: you book it and pay the shipping fee to the rider when your order arrives. If you'd like us to book and pay the Lalamove for you, tell us in the notes and the fee will be added to your invoice. We'll use the address on your customer record and confirm it with you on Messenger.</div>
       <label for="nt">Notes or additional instructions (optional)</label><textarea id="nt" placeholder="Preferred time, landmark, substitutions…"></textarea>
       <div class="err" id="err" role="alert"></div>
@@ -379,6 +379,7 @@ $('form').addEventListener('submit',async e=>{
   let msg='';
   if(!Object.keys(cart).length)msg='Add at least one product first.';
   else if(!document.querySelector('input[name=pay]:checked'))msg='Please choose a mode of payment.';
+  else if(!document.querySelector('input[name=how]:checked'))msg='Please choose Delivery or Pick-up.';
   else if(document.querySelector('input[name=pay]:checked').value==='Cash'&&document.querySelector('input[name=cash]:checked').value==='amount'&&!(parseFloat($('ca').value)>=totals().t))msg='Please enter the cash amount you\'ll pay with (at least the subtotal).';
   $('err').textContent=msg;if(msg)return;
   const go=$('go');go.disabled=true;go.textContent='Checking stock…';$('done').classList.remove('show');
