@@ -254,6 +254,7 @@ async function getStock(){
 }
 async function load(){
   const d=await getStock();const rows=Array.isArray(d)?d:d.items;updated=d.updated||'';
+  if(/GMT|T\d\d:/.test(updated)){const dt=new Date(updated);if(!isNaN(dt))updated=dt.toLocaleString('en-US',{timeZone:'Asia/Manila',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'})+' (Manila time)'}
   items=rows.map(([name,price,stock])=>({id:hid(name),name,price,max:Math.floor(stock),cat:catOf(name)})).filter(p=>p.max>=1);
   $('asof').textContent=updated?'Stock as of '+updated+'.':'';
 }
