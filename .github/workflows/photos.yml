@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - "photos/**"
+      - "tools/make_photos.py"
       - "!photos/small/**"
       - "!photos/index.json"
   workflow_dispatch:
@@ -21,4 +22,7 @@ jobs:
           git config user.name "photo-helper"
           git config user.email "photo-helper@users.noreply.github.com"
           git add -A photos
-          git diff --cached --quiet || (git commit -m "Update shrunk product photos" && git push)
+          git diff --cached --quiet && exit 0
+          git commit -m "Update product photo tiles"
+          for i in 1 2 3 4 5; do git pull --rebase -X theirs && git push && exit 0; sleep 10; done
+          exit 1
