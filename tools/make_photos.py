@@ -10,6 +10,22 @@ S, FINAL = 800, 480                     # design size, saved size
 GOLD = (227, 155, 45)
 VERSION = "frame-v1"                    # change to rebuild every tile
 os.makedirs(OUT, exist_ok=True)
+
+# Bulk import: any .zip placed in photos/import is unpacked into photos/ and removed
+import zipfile
+IMP = os.path.join(SRC, "import")
+if os.path.isdir(IMP):
+    for z in sorted(os.listdir(IMP)):
+        zp = os.path.join(IMP, z)
+        if z.lower().endswith(".zip"):
+            with zipfile.ZipFile(zp) as zf:
+                for m in zf.infolist():
+                    name = os.path.basename(m.filename)
+                    if name and os.path.splitext(name)[1].lower() in EXTS:
+                        open(os.path.join(SRC, name), "wb").write(zf.read(m))
+            os.remove(zp)
+    if not os.listdir(IMP):
+        os.rmdir(IMP)
 LOGO = Image.open("logo.jpg").convert("RGB")
 
 def key(name):
