@@ -1,0 +1,423 @@
+/**
+ * Bunnypot's Online Orders — free automation (no QuickBooks API, no Claude).
+ *
+ * 1. STOCK: QuickBooks emails the "Shop Stock Feed" report (CSV, subject BP-STOCK-FEED) to this Gmail
+ *    4x a day. checkMail() (runs every 10 min) copies it into the "Products" sheet. The shop page reads
+ *    in-stock products from this script's web app address (…/exec?feed=products).
+ * 2. CUSTOMERS: QuickBooks emails "Online Order Customer List" (CSV, subject BP-CUSTOMER-LIST) daily.
+ *    It goes into the private "Customers" sheet and is only used to match Messenger names. Never shared.
+ * 3. ORDERS → INVOICE IMPORT: paste the Messenger name (col A) and order (col B) in "Orders"; the row is
+ *    prepared automatically. Ready orders are listed in the "Import" sheet. Download it as CSV and import
+ *    it in QuickBooks (Settings > Import data > Invoices). Then tick "Mark Ready orders as imported" in Settings.
+ *
+ * This is a standalone script (Google's multiple-account sign-in blocks the sheet's own script editor),
+ * so it uses installable triggers instead of a menu. Run setup() once from the editor.
+ */
+
+var SHEET_ID = '1HzmADDTKmVWzZTJIgAWiBUSN6JA94ESl9EhlD9S7neI';
+var TZ = 'Asia/Manila';
+var STOCK_SUBJECT = 'BP-STOCK-FEED';
+var CUSTOMER_SUBJECT = 'BP-CUSTOMER-LIST';
+var REVIEW_CUSTOMER = 'Online Order - For Review';
+var TERMS = 'Due on receipt';
+var NOTE_PICKUP = 'Please pay upon pick-up.';
+var NOTE_DELIVERY = 'Please pay once delivery is completed.';
+var EXCLUDED_ITEMS = [/neuter\s*\/\s*spay reservation fee/i];
+
+var ORDER_COLS = ['Messenger name', 'Order message (paste here)', 'Order no.', 'QuickBooks customer',
+                  'Invoice no.', 'Total', 'Status', 'Issue / notes'];
+var IMPORT_COLS = ['Invoice no.', 'Customer', 'Invoice date', 'Due date', 'Terms', 'Product/Service',
+                   'Description', 'Qty', 'Rate', 'Amount', 'Memo'];
+
+/* ============================================================ setup & controls */
+
+/** Run once from the Apps Script editor (select "setup" and click Run). */
+function setup() {
+  var ss = SpreadsheetApp.openById(SHEET_ID);
+  makeSheet_(ss, 'Orders', ORDER_COLS, [200, 380, 150, 220, 130, 90, 120, 340]);
+  makeSheet_(ss, 'Import', IMPORT_COLS, [120, 220, 100, 100, 110, 300, 260, 50, 70, 80, 420]);
+  makeSheet_(ss, 'Products', ['Full name (with category)', 'Name', 'Type', 'Description', 'Sales price', 'Qty on hand'], [320, 260, 90, 260, 90, 90]);
+  makeSheet_(ss, 'Customers', ['Customer full name', 'Phone', 'Email', 'Bill address'], [260, 140, 200, 300]);
+  var st = makeSheet_(ss, 'Settings', ['Setting', 'Value', 'Notes'], [260, 200, 520]);
+  if (st.getLastRow() < 2) {
+    st.getRange(2, 1, 7, 3).setValues([
+      ['Last invoice no. used today', '', 'Before pasting the first online order of the day, type the last invoice no. already made in QuickBooks today (e.g. 20261219-012). Leave blank if none yet today.'],
+      ['Mark Ready orders as imported', false, 'Tick AFTER QuickBooks imported the Import sheet. Ready orders become Imported and the Import sheet is cleared.'],
+      ['Check QuickBooks emails now', false, 'Tick to load the newest stock and customer emails right away (normally every 10 minutes).'],
+      ['Stock updated', '', 'Filled in automatically from the latest BP-STOCK-FEED email.'],
+      ['Customers updated', '', 'Filled in automatically from the latest BP-CUSTOMER-LIST email.'],
+      ['Last message', '', 'Results of the last action.'],
+      ['Shop feed address', '', 'Web app address + ?feed=products (filled in after deployment).']
+    ]);
+    st.getRange('B3:B4').insertCheckboxes();
+  }
+  var orders = ss.getSheetByName('Orders');
+  orders.getRange('F:F').setNumberFormat('#,##0.00');
+  orders.getRange('B:B').setWrap(true);
+  orders.getRange('H:H').setWrap(true);
+  var sheet1 = ss.getSheetByName('Sheet1');
+  if (sheet1 && ss.getSheets().length > 1 && sheet1.getLastRow() === 0) ss.deleteSheet(sheet1);
+
+  ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('checkMail').timeBased().everyMinutes(10).create();
+  ScriptApp.newTrigger('onSheetEdit').forSpreadsheet(SHEET_ID).onEdit().create();
+  checkMail();
+  return 'Setup done';
+}
+
+/** Installable edit trigger: prepares pasted orders and handles the Settings tick boxes. */
+function onSheetEdit(e) {
+  if (!e || !e.range) return;
+  var sh = e.range.getSheet(), name = sh.getName();
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) return;
+  try {
+    if (name === 'Orders' && e.range.getColumn() <= 2 && e.range.getRow() >= 2) {
+      prepareInvoices();
+    } else if (name === 'Settings' && e.range.getColumn() === 2) {
+      var label = sh.getRange(e.range.getRow(), 1).getValue();
+      if (e.range.getValue() !== true) return;
+      if (label === 'Mark Ready orders as imported') markImported();
+      if (label === 'Check QuickBooks emails now') {
+        var r = checkMail();
+        setting_('Last message', 'Stock: ' + r.stock + ' | Customers: ' + r.customers);
+      }
+      e.range.setValue(false);
+    }
+  } catch (err) {
+    setting_('Last message', 'Error: ' + (err.message || err));
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function makeSheet_(ss, name, headers, widths) {
+  var sh = ss.getSheetByName(name) || ss.insertSheet(name);
+  sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold').setBackground('#fff5e6');
+  sh.setFrozenRows(1);
+  (widths || []).forEach(function (w, i) { sh.setColumnWidth(i + 1, w); });
+  return sh;
+}
+
+function ss_() {
+  return SpreadsheetApp.openById(SHEET_ID);
+}
+
+function setting_(label, value) {
+  var sh = ss_().getSheetByName('Settings');
+  var vals = sh.getRange(2, 1, Math.max(sh.getLastRow() - 1, 1), 2).getValues();
+  for (var i = 0; i < vals.length; i++) {
+    if (vals[i][0] === label) {
+      if (value === undefined) return vals[i][1];
+      sh.getRange(i + 2, 2).setValue(value);
+      return value;
+    }
+  }
+  return '';
+}
+
+/* ============================================================ QuickBooks emails → sheets */
+
+/** Runs every 10 minutes. Loads the newest stock and customer emails if they are new. */
+function checkMail() {
+  return {
+    stock: loadLatest_(STOCK_SUBJECT, 'LAST_STOCK_MSG', loadStockCsv_),
+    customers: loadLatest_(CUSTOMER_SUBJECT, 'LAST_CUSTOMER_MSG', loadCustomerCsv_)
+  };
+}
+
+function loadLatest_(subject, propKey, loader) {
+  var threads = GmailApp.search('subject:"' + subject + '" has:attachment newer_than:3d', 0, 5);
+  var newest = null;
+  threads.forEach(function (t) {
+    t.getMessages().forEach(function (m) {
+      if (m.getSubject().indexOf(subject) === -1) return;
+      if (!newest || m.getDate() > newest.getDate()) newest = m;
+    });
+  });
+  if (!newest) return 'no email yet';
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty(propKey) === newest.getId()) return 'already up to date';
+  var csv = newest.getAttachments().filter(function (a) {
+    return /\.csv$/i.test(a.getName()) || /csv/i.test(a.getContentType());
+  })[0];
+  if (!csv) return 'email has no CSV attachment';
+  var rows = Utilities.parseCsv(csv.getDataAsString('UTF-8'));
+  var n = loader(rows, newest.getDate());
+  props.setProperty(propKey, newest.getId());
+  return n + ' rows loaded';
+}
+
+function num_(s) {
+  var t = String(s == null ? '' : s).replace(/[^\d.\-]/g, '');
+  return t === '' || t === '-' ? 0 : Number(t);
+}
+
+function headerIndex_(rows, mustHave) {
+  for (var i = 0; i < Math.min(rows.length, 15); i++) {
+    var low = rows[i].map(function (c) { return String(c).trim().toLowerCase(); });
+    if (mustHave.every(function (h) { return low.some(function (c) { return c.indexOf(h) >= 0; }); })) return i;
+  }
+  throw new Error('Could not find the report header row (' + mustHave.join(', ') + ').');
+}
+
+function col_(header, name) {
+  var low = header.map(function (c) { return String(c).trim().toLowerCase(); });
+  for (var i = 0; i < low.length; i++) if (low[i].indexOf(name) >= 0) return i;
+  return -1;
+}
+
+function loadStockCsv_(rows, when) {
+  var h = headerIndex_(rows, ['product/service', 'quantity on hand']);
+  var head = rows[h];
+  var cName = col_(head, 'product/service'), cType = col_(head, 'type'),
+      cDesc = col_(head, 'description'), cPrice = col_(head, 'sales price'), cQty = col_(head, 'quantity on hand');
+  var out = [];
+  rows.slice(h + 1).forEach(function (r) {
+    var full = String(r[cName] || '').trim();
+    if (!full || /^total/i.test(full)) return;
+    var name = full.split(':').pop().trim();
+    out.push([full, name, cType >= 0 ? r[cType] : '', cDesc >= 0 ? r[cDesc] : '', num_(r[cPrice]), num_(r[cQty])]);
+  });
+  if (out.length < 50) throw new Error('Stock report looks too short (' + out.length + ' rows); not loaded.');
+  var sh = ss_().getSheetByName('Products');
+  sh.getRange(2, 1, Math.max(sh.getMaxRows() - 1, 1), 6).clearContent();
+  sh.getRange(2, 1, out.length, 6).setValues(out);
+  setting_('Stock updated', Utilities.formatDate(when, TZ, 'd MMM yyyy, h:mm a'));
+  CacheService.getScriptCache().remove('feed');
+  return out.length;
+}
+
+function loadCustomerCsv_(rows, when) {
+  var h = headerIndex_(rows, ['customer']);
+  var head = rows[h];
+  var cName = col_(head, 'customer'), cPhone = col_(head, 'phone'), cEmail = col_(head, 'email'), cBill = col_(head, 'bill');
+  var out = [];
+  rows.slice(h + 1).forEach(function (r) {
+    var n = String(r[cName] || '').trim();
+    if (!n || /^total/i.test(n)) return;
+    out.push([n, cPhone >= 0 ? r[cPhone] : '', cEmail >= 0 ? r[cEmail] : '', cBill >= 0 ? r[cBill] : '']);
+  });
+  if (out.length < 10) throw new Error('Customer report looks too short; not loaded.');
+  var sh = ss_().getSheetByName('Customers');
+  sh.getRange(2, 1, Math.max(sh.getMaxRows() - 1, 1), 4).clearContent();
+  sh.getRange(2, 1, out.length, 4).setValues(out);
+  setting_('Customers updated', Utilities.formatDate(when, TZ, 'd MMM yyyy, h:mm a'));
+  return out.length;
+}
+
+/* ============================================================ public stock feed (web app) */
+
+/** <web app URL>?feed=products → {"updated": "...", "items": [[name, price, qty], ...]}. Products only. */
+function doGet(e) {
+  if (e && e.parameter && e.parameter.feed === 'products') {
+    return ContentService.createTextOutput(buildFeed_()).setMimeType(ContentService.MimeType.JSON);
+  }
+  return ContentService.createTextOutput("Bunnypot's stock feed. Add ?feed=products to the address.");
+}
+
+function buildFeed_() {
+  var cache = CacheService.getScriptCache();
+  var hit = cache.get('feed');
+  if (hit) return hit;
+  var sh = ss_().getSheetByName('Products');
+  var last = sh.getLastRow();
+  var vals = last > 1 ? sh.getRange(2, 1, last - 1, 6).getValues() : [];
+  var items = [];
+  vals.forEach(function (r) {
+    var name = String(r[1]), type = String(r[2]), price = Number(r[4]), qty = Number(r[5]);
+    if (!name || !(price > 0) || Math.floor(qty) < 1) return;
+    if (type && !/inventory/i.test(type)) return;
+    if (EXCLUDED_ITEMS.some(function (x) { return x.test(name); })) return;
+    items.push([name, price, qty]);
+  });
+  items.sort(function (a, b) { return a[1] - b[1] || a[0].localeCompare(b[0]); });
+  var feed = JSON.stringify({ updated: String(setting_('Stock updated') || ''), items: items });
+  if (feed.length < 90000) cache.put('feed', feed, 600);
+  return feed;
+}
+
+/* ============================================================ orders → QuickBooks import rows */
+
+function parseOrder_(text) {
+  var t = String(text || '').replace(/\r/g, '');
+  var order = { orderNo: '', items: [], subtotal: null, payment: '', how: '', notes: '' };
+  var m = t.match(/NEW ORDER\s+(BP-\d+)/i);
+  if (m) order.orderNo = m[1];
+  t.split('\n').forEach(function (raw) {
+    var ln = raw.trim();
+    var it = ln.match(/^[•\-\*·]\s*(\d+)\s*[x×]\s*(.+?)\s*@\s*₱?\s*([\d,]+(?:\.\d+)?)/i);
+    if (it) { order.items.push({ qty: Number(it[1]), name: it[2].trim(), price: num_(it[3]) }); return; }
+    var kv = ln.match(/^(Subtotal|Mode of payment|Pick-up or delivery|Notes)\s*:\s*(.*)$/i);
+    if (!kv) return;
+    var key = kv[1].toLowerCase(), val = kv[2].trim();
+    if (key === 'subtotal') order.subtotal = num_(val);
+    else if (key === 'mode of payment') order.payment = val;
+    else if (key === 'pick-up or delivery') order.how = /deliver/i.test(val) ? 'Delivery' : 'Pick-up';
+    else if (key === 'notes') order.notes = /^none$/i.test(val) ? '' : val;
+  });
+  return order;
+}
+
+function peso_(n) {
+  var fixed = Math.round(n * 100) / 100;
+  var parts = (fixed % 1 ? fixed.toFixed(2) : String(fixed)).split('.');
+  parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return '₱' + parts.join('.');
+}
+
+function paymentLine_(payment, total) {
+  var p = String(payment || '').trim();
+  if (!p) return 'Payment: (not stated)';
+  if (/^cash/i.test(p)) {
+    if (/exact/i.test(p)) return 'Payment: Cash – Exact amount';
+    var amt = p.match(/pay with\s*₱?\s*([\d,]+(?:\.\d+)?)/i);
+    if (amt) {
+      var a = num_(amt[1]);
+      return 'Payment: Cash – ' + peso_(a) + ' (Change: ' + peso_(Math.max(0, a - (total || 0))) + ')';
+    }
+    return 'Payment: Cash';
+  }
+  return 'Payment: ' + p.replace(/\s*–.*$/, '');
+}
+
+function norm_(s) {
+  return String(s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '');
+}
+
+/** Exact name match; "Name" + "Name - 1" (or the same name twice) counts as duplicate. */
+function matchCustomer_(name, customers) {
+  var n = norm_(name);
+  if (!n) return { status: 'nomatch', candidates: [] };
+  var hits = customers.filter(function (c) {
+    var cn = norm_(c);
+    return cn === n || (cn.indexOf(n) === 0 && /^\s*-\s*\d+\s*$/.test(String(c).slice(String(name).trim().length)));
+  });
+  if (hits.length === 1 && norm_(hits[0]) === n) return { status: 'match', customer: hits[0], candidates: hits };
+  if (hits.length >= 2) return { status: 'duplicate', candidates: hits };
+  return { status: 'nomatch', candidates: [] };
+}
+
+/** Next invoice no.: continues from Settings "Last invoice no. used today", else today-001. */
+function nextDocNumber_(prefix, last) {
+  var m = String(last || '').match(/^(\d{8})-(\d+)$/);
+  var n = m && m[1] === prefix ? Number(m[2]) : 0;
+  return prefix + '-' + ('00' + (n + 1)).slice(-3);
+}
+
+/** Pure builder (tested): returns import rows + summary for one order. */
+function buildImportRows_(ctx) {
+  var order = ctx.order, problems = [], rows = [], total = 0;
+  if (!order.items.length) problems.push('No items found in the order message.');
+  var lines = order.items.map(function (oi) {
+    var p = ctx.productsByNorm[norm_(oi.name)];
+    if (!p) { problems.push('Item not found in Products: "' + oi.name + '"'); return null; }
+    var amount = Math.round(oi.qty * oi.price * 100) / 100;
+    total += amount;
+    return { full: p.full, desc: p.desc || p.name, qty: oi.qty, rate: oi.price, amount: amount };
+  }).filter(Boolean);
+  total = Math.round(total * 100) / 100;
+  var issue = '', customer;
+  if (ctx.match.status === 'match') customer = ctx.match.customer;
+  else {
+    customer = REVIEW_CUSTOMER;
+    issue = ctx.match.status === 'duplicate'
+      ? 'Duplicate name: "' + ctx.messengerName + '" matches ' + ctx.match.candidates.length + ' customers (' + ctx.match.candidates.join(', ') + '). Please select the correct customer.'
+      : 'No Match on record: Messenger name "' + ctx.messengerName + '" not found in Customer list. Please verify the customer and update the invoice.';
+  }
+  var memo = [paymentLine_(order.payment, total),
+              order.how === 'Delivery' ? NOTE_DELIVERY : NOTE_PICKUP,
+              'Online order ' + (order.orderNo || '(no order no.)') + ' | ' + (order.how || 'Pick-up or delivery not stated') + ' | Notes: ' + (order.notes || 'None')]
+             .concat(issue ? [issue] : []).join(' | ');
+  lines.forEach(function (l, i) {
+    rows.push([ctx.docNumber, customer, ctx.dateText, ctx.dateText, TERMS, l.full, l.desc, l.qty, l.rate, l.amount, memo]);
+  });
+  return { rows: rows, total: total, customer: customer, issue: issue, problems: problems };
+}
+
+/** Menu: turns every new order row into import rows (status Ready) and rebuilds the Import sheet. */
+function prepareInvoices() {
+  var ss = ss_();
+  var orders = ss.getSheetByName('Orders');
+  var last = orders.getLastRow();
+  if (last < 2) return;
+  var now = new Date();
+  var prefix = Utilities.formatDate(now, TZ, 'yyyyMMdd');
+  var dateText = Utilities.formatDate(now, TZ, 'MM/dd/yyyy');
+  var lastNo = String(setting_('Last invoice no. used today') || '');
+
+  var products = {};
+  var pv = ss.getSheetByName('Products');
+  if (pv.getLastRow() > 1) pv.getRange(2, 1, pv.getLastRow() - 1, 6).getValues().forEach(function (r) {
+    if (r[1]) products[norm_(r[1])] = { full: String(r[0]), name: String(r[1]), desc: String(r[3] || r[1]) };
+  });
+  var cv = ss.getSheetByName('Customers');
+  var customers = cv.getLastRow() > 1 ? cv.getRange(2, 1, cv.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]); }).filter(String) : [];
+  if (!Object.keys(products).length || !customers.length) {
+    setting_('Last message', 'Products or Customers are empty. Wait for the QuickBooks emails or tick "Check QuickBooks emails now".');
+    return;
+  }
+
+  var data = orders.getRange(2, 1, last - 1, ORDER_COLS.length).getValues();
+  var made = 0, fix = 0;
+  data.forEach(function (r, i) {
+    var name = String(r[0]).trim(), text = String(r[1]), status = String(r[6]);
+    if (!name || !text || /^(Ready|Imported)/.test(status)) return;
+    var order = parseOrder_(text);
+    var docNumber = nextDocNumber_(prefix, lastNo);
+    var built = buildImportRows_({ messengerName: name, order: order, match: matchCustomer_(name, customers),
+                                   productsByNorm: products, docNumber: docNumber, dateText: dateText });
+    var notes = built.problems.concat(built.issue ? [built.issue] : []).join('\n');
+    var rowNo = i + 2;
+    if (built.problems.length) {
+      orders.getRange(rowNo, 3, 1, 6).setValues([[order.orderNo, built.customer, '', built.total, 'Needs fixing', notes]]);
+      fix++;
+      return;
+    }
+    lastNo = docNumber;
+    orders.getRange(rowNo, 3, 1, 6).setValues([[order.orderNo, built.customer, docNumber, built.total, 'Ready', notes]]);
+    PropertiesService.getScriptProperties().setProperty('ROWS_' + docNumber, JSON.stringify(built.rows));
+    made++;
+  });
+  if (made) setting_('Last invoice no. used today', lastNo);
+  rebuildImport_();
+  if (made || fix) setting_('Last message', made + ' invoice(s) ready in the Import sheet' + (fix ? '; ' + fix + ' order(s) need fixing (see column H)' : '') + ' — ' + Utilities.formatDate(new Date(), TZ, 'h:mm a'));
+}
+
+/** Rebuilds the Import sheet from all orders with status Ready. */
+function rebuildImport_() {
+  var ss = ss_();
+  var orders = ss.getSheetByName('Orders');
+  var imp = ss.getSheetByName('Import');
+  imp.getRange(2, 1, Math.max(imp.getMaxRows() - 1, 1), IMPORT_COLS.length).clearContent();
+  var last = orders.getLastRow();
+  if (last < 2) return 0;
+  var props = PropertiesService.getScriptProperties();
+  var rows = [];
+  orders.getRange(2, 1, last - 1, ORDER_COLS.length).getValues().forEach(function (r) {
+    if (String(r[6]) !== 'Ready') return;
+    var saved = props.getProperty('ROWS_' + r[4]);
+    if (saved) rows = rows.concat(JSON.parse(saved));
+  });
+  if (rows.length) imp.getRange(2, 1, rows.length, IMPORT_COLS.length).setValues(rows);
+  return rows.length;
+}
+
+/** Menu: after importing the CSV in QuickBooks, marks those orders Imported and clears the Import sheet. */
+function markImported() {
+  var ss = ss_();
+  var orders = ss.getSheetByName('Orders');
+  var last = orders.getLastRow();
+  var props = PropertiesService.getScriptProperties();
+  var stamp = Utilities.formatDate(new Date(), TZ, 'MMM d, h:mm a');
+  var n = 0;
+  if (last > 1) orders.getRange(2, 1, last - 1, ORDER_COLS.length).getValues().forEach(function (row, i) {
+    if (String(row[6]) !== 'Ready') return;
+    orders.getRange(i + 2, 7).setValue('Imported ' + stamp);
+    props.deleteProperty('ROWS_' + row[4]);
+    n++;
+  });
+  rebuildImport_();
+  setting_('Last message', n + ' order(s) marked as imported — ' + stamp);
+}
