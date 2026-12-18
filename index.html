@@ -187,15 +187,14 @@ footer{max-width:1240px;margin:0 auto;padding:0 max(5vw,16px) 100px;font-size:13
       <p class="note" style="margin-top:10px">Your name is taken from your Messenger account when you send the order.</p>
     </form>
     <div class="done" id="done">
-      <strong>Almost done! Your order is copied.</strong> Next steps:
+      <strong id="done-h">Opening Messenger…</strong>
       <ol class="next">
-        <li><span>Tap <b>Open Messenger</b> below. It opens a chat with Bunnypot's Pet Shop.</span></li>
-        <li><span><b>Paste</b> your order in the message box (tap and hold, then Paste) and tap <b>Send</b>.</span></li>
+        <li id="nx-1"><span>Messenger opens with your order <b>already typed in</b>. Just tap <b>Send</b>.</span></li>
         <li><span>Wait for our reply. We'll check your order and send your invoice<span id="nx-pay"></span>.</span></li>
         <li id="nx-del-li"><span id="nx-del"></span></li>
       </ol>
-      <a id="mlink" href="https://m.me/108090013970685" target="_blank" rel="noopener">Open Messenger</a>
-      <p style="margin:12px 0 0">If pasting doesn't work, copy this text:</p>
+      <a id="mlink" href="https://m.me/108090013970685">Open Messenger</a>
+      <p style="margin:12px 0 0" id="nx-paste">If the message box in Messenger is empty, tap and hold it, then <b>Paste</b> (your order is copied). Or copy this text:</p>
       <textarea id="otext" readonly></textarea>
     </div>
   </div>
@@ -325,7 +324,7 @@ function orderText(){
   const ls=Object.keys(cart).map(k=>{const p=items.find(x=>x.name===k);return `• ${cart[k]} x ${k} @ ${peso(p.price)} = ${peso(p.price*cart[k])}`});
   const nt=$('nt').value.trim();
   return [`NEW ORDER ${no} – Bunnypot's Pet Shop`,'','Selected items:',...ls,'',`Subtotal: ${peso(t)}`,
-   how==='Delivery'?'Shipping: free within Terraverde Residences; otherwise customer books Lalamove and pays on arrival (or store books and adds fee to invoice if requested)':'',
+   how==='Delivery'?'Shipping: Free within Terraverde; other areas via Lalamove':'',
    '',`Mode of payment: ${payLine()}`,`Pick-up or delivery: ${how}`,`Notes: ${nt||'None'}`].filter((x,i,a)=>x!==''||a[i-1]!=='').join('\n').trim();
 }
 function openSlip(o){$('slip').classList.toggle('open',o);$('slip').setAttribute('aria-hidden',!o);$('shade').hidden=!o;if(o)$('close').focus()}
@@ -391,7 +390,16 @@ $('form').addEventListener('submit',async e=>{
   if(document.querySelector('input[name=pay]:checked').value==='Cash'&&document.querySelector('input[name=cash]:checked').value==='amount'&&!(parseFloat($('ca').value)>=totals().t)){$('err').textContent='Your subtotal changed. Please check the cash amount you\'ll pay with.';payUI();return}
   const text=orderText();$('otext').value=text;
   try{await navigator.clipboard.writeText(text)}catch(err){$('otext').select()}
-  nextSteps();$('done').classList.add('show');$('mlink').href=MESSENGER;stepState();$('done').scrollIntoView({block:'nearest'});
+  nextSteps();
+  /* Messenger link with the order pre-typed (Meta's m.me ?text= parameter; links are limited to about 2,000 characters) */
+  const url=MESSENGER+'?text='+encodeURIComponent(text);
+  const pre=url.length<=2000;
+  $('mlink').href=pre?url:MESSENGER;
+  $('done-h').textContent=pre?'Opening Messenger… your order is ready to send.':'Almost done! Your order is copied.';
+  $('nx-1').innerHTML=pre?'<span>Messenger opens with your order <b>already typed in</b>. Just tap <b>Send</b>. If it didn\'t open, tap <b>Open Messenger</b> below.</span>'
+    :'<span>Tap <b>Open Messenger</b> below, then <b>paste</b> your order in the message box (tap and hold, then Paste) and tap <b>Send</b>.</span>';
+  $('done').classList.add('show');stepState();$('done').scrollIntoView({block:'nearest'});
+  if(pre)setTimeout(()=>{location.href=url},900);
 });
 }
 </script>
