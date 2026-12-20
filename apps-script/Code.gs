@@ -132,7 +132,6 @@ function checkMail() {
   };
   try { r.links = learnLinks_(); } catch (e) { r.links = 'error: ' + e.message; }
   try { r.tidy = tidyFeedEmails_(); } catch (e) { r.tidy = 'error: ' + e.message; }
-  try { r.printed = syncPrintedFromQbo_(); } catch (e) { r.printed = 'error: ' + e.message; }
   return r;
 }
 
@@ -806,6 +805,16 @@ function syncPrintedFromQbo_() {
     });
   }
   return marked;
+}
+
+/** Runs every minute (own trigger): quick exit when nothing is Waiting. */
+function syncPrinted() { return syncPrintedFromQbo_(); }
+
+/** Run once from the editor: checks QuickBooks for printed invoices every minute. */
+function setupPrintSync() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'syncPrinted') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('syncPrinted').timeBased().everyMinutes(1).create();
+  return 'Print check runs every minute';
 }
 
 /** Print queue edits: Status → Printed stamps the time; back to Waiting clears it. */
