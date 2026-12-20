@@ -162,7 +162,7 @@ footer{max-width:1240px;margin:0 auto;padding:0 max(5vw,16px) 100px;font-size:13
     <div id="lines"></div>
     <div class="total"><span>Subtotal</span><span id="sum">₱0</span></div>
     <p class="note">Subtotal excludes any Lalamove shipping fee for deliveries outside Terraverde Residences.</p>
-    <form id="form" novalidate>
+    <form id="form" novalidate autocomplete="off">
       <label>Mode of payment</label>
       <div class="pay" id="pay">
         <label><input type="radio" name="pay" value="Cash"> Cash</label>
@@ -229,7 +229,13 @@ const peso=n=>'₱'+n.toLocaleString('en-PH',{minimumFractionDigits:n%1?2:0,maxi
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $=id=>document.getElementById(id);
 let items=[],cat='All',limit=60,cart={};
+try{if(localStorage.getItem('bp-sent')){localStorage.removeItem('bp-sent');localStorage.removeItem('bp-cart')}}catch(e){}
 try{cart=JSON.parse(localStorage.getItem('bp-cart')||'{}')}catch(e){cart={}}
+/* Coming back to the page (Back button / reopening the tab) after an order was sent: start a new, empty order */
+window.addEventListener('pageshow',e=>{let sent=false;try{sent=!!localStorage.getItem('bp-sent')}catch(err){}
+  if(e.persisted&&sent)location.reload()});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible')return;let sent='';try{sent=localStorage.getItem('bp-sent')||''}catch(err){}
+  if(sent==='pre')location.reload()});
 const save=()=>{try{localStorage.setItem('bp-cart',JSON.stringify(cart))}catch(e){}};
 const catOf=n=>CATS.find(([,r])=>r.test(n))[0];
 
@@ -393,11 +399,14 @@ $('form').addEventListener('submit',async e=>{
   if(!Object.keys(cart).length){$('err').textContent='Add at least one product first.';return}
   if(document.querySelector('input[name=pay]:checked').value==='Cash'&&cashSel()==='amount'&&!(parseFloat($('ca').value)>=totals().t)){$('err').textContent='Your subtotal changed. Please check the cash amount you\'ll pay with.';payUI();return}
   const text=orderText();$('otext').value=text;
+  /* Order handed to Messenger: forget the basket so the next visit starts fresh */
+  try{localStorage.removeItem('bp-cart')}catch(err){}
   try{await navigator.clipboard.writeText(text)}catch(err){$('otext').select()}
   nextSteps();
   /* Messenger link with the order pre-typed (Meta's m.me ?text= parameter; links are limited to about 2,000 characters) */
   const url=MESSENGER+'?text='+encodeURIComponent(text);
   const pre=url.length<=2000;
+  try{localStorage.setItem('bp-sent',pre?'pre':'copy')}catch(err){}
   $('mlink').href=pre?url:MESSENGER;
   $('done-h').textContent=pre?'Opening Messenger… your order is ready to send.':'Almost done! Your order is copied.';
   $('nx-1').innerHTML=pre?'<span>Messenger opens with your order <b>already typed in</b>. Just tap <b>Send</b>. If it didn\'t open, tap <b>Open Messenger</b> below.</span>'
