@@ -132,6 +132,7 @@ function checkMail() {
   };
   try { r.links = learnLinks_(); } catch (e) { r.links = 'error: ' + e.message; }
   try { r.tidy = tidyFeedEmails_(); } catch (e) { r.tidy = 'error: ' + e.message; }
+  try { r.printed = syncPrintedFromQbo_(); } catch (e) { r.printed = 'error: ' + e.message; }
   return r;
 }
 
@@ -708,7 +709,7 @@ function saveOrdersToQuickBooks() {
       var billAddr = {};
       bill.forEach(function (l, k) { billAddr['Line' + (k + 1)] = String(l).slice(0, 500); });
       var inv = {
-        CustomerRef: { value: cust.Id }, DocNumber: docNumber, TxnDate: dateIso, DueDate: dateIso,
+        CustomerRef: { value: cust.Id }, DocNumber: docNumber, TxnDate: dateIso, DueDate: dateIso, PrintStatus: 'NeedToPrint',
         Line: lines, BillAddr: billAddr,
         CustomerMemo: { value: order.how === 'Delivery' ? NOTE_DELIVERY : NOTE_PICKUP },
         PrivateNote: ['Online order ' + (order.orderNo || '(no order no.)'), order.how || 'Pick-up or delivery not stated',
@@ -782,6 +783,29 @@ function setupPrintTracking() {
     sh.getRange(2, 8, last - 1, 1).setFormulas(ids.map(function (r) { return [r[0] ? qboInvoiceLink_(r[0]) : '']; }));
   }
   return 'Print tracking ready';
+}
+
+/** Runs every 10 minutes: marks Waiting rows as Printed once QuickBooks shows the invoice as printed
+ *  (Print status = Print complete, set when it is printed from QuickBooks). */
+function syncPrintedFromQbo_() {
+  if (!qboConnected_()) return 0;
+  var sh = printSheet_(), last = sh.getLastRow();
+  if (last < 2) return 0;
+  var rows = sh.getRange(2, 1, last - 1, 5).getValues(), waiting = {};
+  rows.forEach(function (r, i) { if (/^(Waiting|Sending)$/.test(String(r[4])) && r[1]) waiting[String(r[1])] = i + 2; });
+  var ids = Object.keys(waiting), marked = 0;
+  for (var k = 0; k < ids.length; k += 50) {
+    var chunk = ids.slice(k, k + 50).map(function (id) { return "'" + qboEsc_(id) + "'"; }).join(',');
+    var inv = qboQuery_('select Id, PrintStatus from Invoice where Id in (' + chunk + ')').Invoice || [];
+    inv.forEach(function (x) {
+      if (x.PrintStatus === 'PrintComplete' && waiting[String(x.Id)]) {
+        var row = waiting[String(x.Id)];
+        sh.getRange(row, 5, 1, 3).setValues([['Printed', nowText_(), 'Printed in QuickBooks']]);
+        marked++;
+      }
+    });
+  }
+  return marked;
 }
 
 /** Print queue edits: Status → Printed stamps the time; back to Waiting clears it. */
