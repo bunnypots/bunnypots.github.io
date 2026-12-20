@@ -124,6 +124,16 @@ form textarea{min-height:76px;resize:vertical}
 .err{color:var(--pinkd);font-weight:700;font-size:14px;margin-top:8px}
 footer{max-width:1240px;margin:0 auto;padding:0 max(5vw,16px) 100px;font-size:13px;color:var(--soft)}
 @media(max-width:600px){.logo{width:78px}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.card{padding:10px}.add{padding:0 12px}.foot{flex-wrap:wrap}}
+.hm{position:fixed;inset:0;background:rgba(40,25,15,.55);display:none;align-items:center;justify-content:center;padding:18px;z-index:50}
+.hm.show{display:flex}
+.hm .box{background:#fff;border-radius:18px;max-width:380px;width:100%;padding:20px 18px 16px;box-shadow:0 10px 40px rgba(0,0,0,.3);text-align:center;color:var(--plum)}
+.hm h3{margin:4px 0 6px;font-size:20px}
+.hm .hrs{font-size:22px;font-weight:800;color:var(--pinkd);margin:6px 0}
+.hm p{margin:6px 0;font-size:15px;line-height:1.4}
+.hm .btns{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+.hm button{height:48px;border-radius:14px;font-size:16px;font-weight:800;border:2px solid var(--pink)}
+.hm .ok{background:var(--pink);color:#fff}
+.hm .back{background:#fff;color:var(--pinkd)}
 </style>
 </head>
 <body>
@@ -200,6 +210,15 @@ footer{max-width:1240px;margin:0 auto;padding:0 max(5vw,16px) 100px;font-size:13
   </div>
 </aside>
 
+<div class="hm" id="hm" role="dialog" aria-modal="true" aria-labelledby="hm-h">
+  <div class="box">
+    <div style="font-size:34px">🕗</div>
+    <h3 id="hm-h">Store &amp; delivery hours</h3>
+    <div class="hrs">8:00 AM – 9:00 PM</div>
+    <p id="hm-msg"></p>
+    <div class="btns"><button type="button" class="ok" id="hm-ok">OK, send my order</button><button type="button" class="back" id="hm-back">Go back</button></div>
+  </div>
+</div>
 <script>
 {
 const MESSENGER='https://m.me/108090013970685';
@@ -398,6 +417,16 @@ $('form').addEventListener('submit',async e=>{
   if(ch.length){$('err').textContent='Please review the changes above, then tap the button again.';$('warn').scrollIntoView({block:'nearest'});return}
   if(!Object.keys(cart).length){$('err').textContent='Add at least one product first.';return}
   if(document.querySelector('input[name=pay]:checked').value==='Cash'&&cashSel()==='amount'&&!(parseFloat($('ca').value)>=totals().t)){$('err').textContent='Your subtotal changed. Please check the cash amount you\'ll pay with.';payUI();return}
+  const how=document.querySelector('input[name=how]:checked').value;
+  $('hm-msg').innerHTML=how==='Delivery'
+    ?'We deliver between <b>8:00 AM and 9:00 PM</b>. Orders sent outside these hours will be prepared and delivered once we open.'
+    :'You can pick up your order between <b>8:00 AM and 9:00 PM</b>, once we tell you it is ready.';
+  $('hm').classList.add('show');$('hm-ok').focus();
+});
+$('hm-back').addEventListener('click',()=>{$('hm').classList.remove('show')});
+$('hm').addEventListener('click',e=>{if(e.target.id==='hm')$('hm').classList.remove('show')});
+$('hm-ok').addEventListener('click',async()=>{
+  $('hm').classList.remove('show');
   const text=orderText();$('otext').value=text;
   /* Order handed to Messenger: forget the basket so the next visit starts fresh */
   try{localStorage.removeItem('bp-cart')}catch(err){}
