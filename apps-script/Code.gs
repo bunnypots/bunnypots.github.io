@@ -248,6 +248,7 @@ function loadCustomerCsv_(rows, when) {
 /** <web app URL>?feed=products → {"updated": "...", "items": [[name, price, qty], ...]}. Products only. */
 function doGet(e) {
   if (e && e.parameter && (e.parameter.code || e.parameter.error) && e.parameter.state) return qboCallback(e);
+  if (e && e.parameter && e.parameter.print) return printApi_(e.parameter);
   if (e && e.parameter && e.parameter.feed === 'products') {
     return ContentService.createTextOutput(buildFeed_()).setMimeType(ContentService.MimeType.JSON);
   }
@@ -725,6 +726,7 @@ function saveOrdersToQuickBooks() {
       }
       orders.getRange(rowNo, 3, 1, 6).setValues([[order.orderNo, custName, res.DocNumber, Number(res.TotalAmt), 'Saved in QuickBooks', [nameNote, issue].filter(String).join('\n')]]);
       saved++;
+      try { queuePrint_(res.Id, res.DocNumber, custName); } catch (pe) { /* printing must never block saving */ }
     } catch (err) {
       orders.getRange(rowNo, 3, 1, 6).setValues([[order.orderNo, custName, '', total, 'QuickBooks error', String(err.message || err)]]);
       fix++;
@@ -732,6 +734,157 @@ function saveOrdersToQuickBooks() {
   });
   if (saved || fix) setting_('Last message', saved + ' invoice(s) saved in QuickBooks' + (fix ? '; ' + fix + ' order(s) need attention (see column H)' : '') + ' — ' + Utilities.formatDate(new Date(), TZ, 'h:mm a'));
   return saved;
+}
+
+/* ============================================================ print queue (A6, 1 copy, printed by the shop computer) */
+/* Every invoice saved by this script is added to the "Print queue" tab as Waiting. The print agent on
+ * the shop computer asks this web app for the next Waiting invoice, receives it as an A6 PDF, prints
+ * 1 copy and reports back, and the row becomes Printed. While that computer is off, invoices simply
+ * wait in the queue and print in order when it is switched on. To reprint, set a row's Status back
+ * to "Waiting". */
+
+var A6_W = 297.64, A6_H = 419.53;            // A6 in points (105 x 148 mm)
+var PRINT_COLS = ['Invoice no.', 'QuickBooks invoice ID', 'Customer', 'Queued', 'Status', 'Printed', 'Notes'];
+var PRINT_RETRY_MIN = 10;                    // a job handed out but not confirmed is offered again after this
+
+function printSheet_() {
+  var ss = ss_(), sh = ss.getSheetByName('Print queue');
+  if (!sh) {
+    sh = ss.insertSheet('Print queue');
+    sh.getRange(1, 1, 1, PRINT_COLS.length).setValues([PRINT_COLS]).setFontWeight('bold').setBackground('#fdf1dc');
+    sh.setFrozenRows(1);
+    [120, 150, 220, 150, 90, 150, 300].forEach(function (w, k) { sh.setColumnWidth(k + 1, w); });
+    sh.getRange('B:B').setNumberFormat('@');
+  }
+  return sh;
+}
+
+function printKey_() {
+  var p = qboProps_(), k = p.getProperty('PRINT_KEY');
+  if (!k) { k = Utilities.getUuid().replace(/-/g, ''); p.setProperty('PRINT_KEY', k); }
+  return k;
+}
+
+function nowText_() { return Utilities.formatDate(new Date(), TZ, 'd MMM yyyy, h:mm a'); }
+
+function queuePrint_(invoiceId, docNumber, customer) {
+  printSheet_().appendRow([docNumber, String(invoiceId), customer || '', nowText_(), 'Waiting', '', '']);
+}
+
+/** Web API used by the print agent: ?print=next | done | fail &key=PRINT_KEY [&row=&doc=&msg=] */
+function printApi_(q) {
+  var out = function (o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); };
+  if (!q.key || q.key !== qboProps_().getProperty('PRINT_KEY')) return out({ ok: false, error: 'bad key' });
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return out({ ok: false, error: 'busy, try again' });
+  try {
+    var sh = printSheet_(), last = sh.getLastRow();
+    if (q.print === 'next') {
+      if (last < 2) return out({ ok: true, none: true });
+      var rows = sh.getRange(2, 1, last - 1, PRINT_COLS.length).getValues(), now = Date.now();
+      for (var i = 0; i < rows.length; i++) {
+        var st = String(rows[i][4]), sentAt = Number(qboProps_().getProperty('PRINTSENT_' + (i + 2)) || 0);
+        var due = st === 'Waiting' || (st === 'Sending' && now - sentAt > PRINT_RETRY_MIN * 60000);
+        if (!due) continue;
+        var rowNo = i + 2, doc = String(rows[i][0]);
+        var inv = qboGet_('invoice/' + rows[i][1]).Invoice;
+        var pdf = invoicePdfA6_(inv);
+        sh.getRange(rowNo, 5).setValue('Sending');
+        qboProps_().setProperty('PRINTSENT_' + rowNo, String(now));
+        return out({ ok: true, row: rowNo, doc: doc, file: 'Invoice ' + doc + '.pdf', pdf: Utilities.base64Encode(pdf.getBytes()) });
+      }
+      return out({ ok: true, none: true });
+    }
+    var r = Number(q.row);
+    if (!(r >= 2 && r <= last) || String(sh.getRange(r, 1).getValue()) !== String(q.doc)) return out({ ok: false, error: 'row not found' });
+    qboProps_().deleteProperty('PRINTSENT_' + r);
+    if (q.print === 'done') {
+      sh.getRange(r, 5, 1, 3).setValues([['Printed', nowText_(), q.printer ? 'Printer: ' + q.printer : '']]);
+      return out({ ok: true });
+    }
+    if (q.print === 'fail') {
+      sh.getRange(r, 5, 1, 3).setValues([['Waiting', '', 'Last try failed ' + nowText_() + ': ' + String(q.msg || '').slice(0, 300)]]);
+      return out({ ok: true });
+    }
+    return out({ ok: false, error: 'unknown action' });
+  } catch (err) {
+    return out({ ok: false, error: String(err.message || err) });
+  } finally { lock.releaseLock(); }
+}
+
+function peso_(n) {
+  return '₱' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+/** Builds the A6 invoice PDF from a QuickBooks invoice object (temporary Google Doc, then trashed). */
+function invoicePdfA6_(inv) {
+  var doc = DocumentApp.create('Print ' + inv.DocNumber);
+  var body = doc.getBody(), H = DocumentApp.HorizontalAlignment;
+  body.setPageWidth(A6_W).setPageHeight(A6_H).setMarginTop(14).setMarginBottom(14).setMarginLeft(16).setMarginRight(16);
+  var p = function (text, size, bold, align) {
+    var par = body.appendParagraph(text);
+    par.setFontFamily('Arial').setFontSize(size || 8).setBold(!!bold).setSpacingBefore(0).setSpacingAfter(1);
+    if (align) par.setAlignment(align);
+    return par;
+  };
+  body.getParagraphs()[0].setText("Bunnypot's Pet Shop").setFontFamily('Arial').setFontSize(12).setBold(true).setAlignment(H.CENTER);
+  p('INVOICE  ' + inv.DocNumber, 10, true, H.CENTER);
+  var d = String(inv.TxnDate || '').split('-');
+  p('Date: ' + (d.length === 3 ? d[1] + '/' + d[2] + '/' + d[0] : inv.TxnDate) + '     Terms: ' + TERMS, 7.5, false, H.CENTER);
+  p('', 4);
+  p('Bill to', 8, true);
+  var a = inv.BillAddr || {};
+  ['Line1', 'Line2', 'Line3', 'Line4', 'Line5'].forEach(function (k) { if (a[k]) p(a[k], 8); });
+  p('', 4);
+  var rows = [['Item', 'Qty', 'Amount']];
+  (inv.Line || []).forEach(function (l) {
+    if (l.DetailType !== 'SalesItemLineDetail') return;
+    var det = l.SalesItemLineDetail || {};
+    var name = l.Description || (det.ItemRef && det.ItemRef.name) || '';
+    rows.push([name + (det.UnitPrice != null ? '  @ ' + peso_(det.UnitPrice) : ''), String(det.Qty == null ? '' : det.Qty), peso_(l.Amount)]);
+  });
+  var t = body.appendTable(rows);
+  t.setBorderWidth(0.5).setColumnWidth(0, 168).setColumnWidth(1, 26).setColumnWidth(2, 60);
+  for (var r = 0; r < t.getNumRows(); r++) for (var c = 0; c < 3; c++) {
+    var cell = t.getCell(r, c);
+    cell.setPaddingTop(1).setPaddingBottom(1).setPaddingLeft(2).setPaddingRight(2);
+    var cp = cell.getChild(0).asParagraph();
+    cp.setFontFamily('Arial').setFontSize(7.5).setBold(r === 0).setSpacingAfter(0);
+    if (c > 0) cp.setAlignment(H.RIGHT);
+  }
+  p('', 4);
+  p('TOTAL  ' + peso_(inv.TotalAmt), 11, true, H.RIGHT);
+  if (inv.CustomerMemo && inv.CustomerMemo.value) { p('', 4); p(inv.CustomerMemo.value, 8, true, H.CENTER); }
+  p('Thank you for ordering!', 7.5, false, H.CENTER);
+  doc.saveAndClose();
+  var file = DriveApp.getFileById(doc.getId());
+  var pdf = file.getAs('application/pdf').setName('Invoice ' + inv.DocNumber + '.pdf');
+  file.setTrashed(true);
+  return pdf;
+}
+
+/** Run once from the editor after this update. Approves the Google Docs/Drive permission (used only to
+ *  make the A6 PDF), creates the Print queue tab and shows the Printer key in Settings. */
+function setupPrinting() {
+  printSheet_();
+  var st = ss_().getSheetByName('Settings');
+  var have = st.getRange(2, 1, Math.max(st.getLastRow() - 1, 1), 1).getValues().map(function (r) { return r[0]; });
+  if (have.indexOf('Printer key') < 0) st.appendRow(['Printer key', '', 'Secret for the print agent on the shop computer (paste into its config file). Do not share.']);
+  setting_('Printer key', printKey_());
+  var test = DocumentApp.create('Print permission check');
+  DriveApp.getFileById(test.getId()).setTrashed(true);
+  return 'Printing ready';
+}
+
+/** Editor helper: makes a sample A6 PDF of the latest online-order invoice and emails it to this
+ *  account, to check the layout without printing. */
+function emailSamplePrint() {
+  var sh = printSheet_();
+  if (sh.getLastRow() < 2) throw new Error('No invoices in the Print queue yet.');
+  var id = sh.getRange(sh.getLastRow(), 2).getValue();
+  var pdf = invoicePdfA6_(qboGet_('invoice/' + id).Invoice);
+  GmailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'A6 print sample', 'Sample of the A6 invoice print-out.', { attachments: [pdf] });
+  return 'Sample emailed';
 }
 
 /* ============================================================ Messenger ID ↔ QuickBooks customer links */
