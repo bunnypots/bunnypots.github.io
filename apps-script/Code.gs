@@ -72,7 +72,9 @@ function onSheetEdit(e) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) return;
   try {
-    if (name === 'Orders' && e.range.getColumn() <= 2 && e.range.getRow() >= 2) {
+    if (name === 'Print queue') {
+      onPrintQueueEdit_(e.range);
+    } else if (name === 'Orders' && e.range.getColumn() <= 2 && e.range.getRow() >= 2) {
       if (qboConnected_()) saveOrdersToQuickBooks(); else prepareInvoices();
     } else if (name === 'Settings' && e.range.getColumn() === 2) {
       var label = sh.getRange(e.range.getRow(), 1).getValue();
@@ -737,6 +739,9 @@ function saveOrdersToQuickBooks() {
 }
 
 /* ============================================================ print queue (A6, 1 copy, printed by the shop computer) */
+/* Automatic printing is ON HOLD (Dec 2026): the print agent is not installed. The tab works as a
+ * printed-invoice tracker: open the invoice from the link, print it from QuickBooks, set Status to
+ * Printed. The agent API below is kept so automatic printing can be switched back on later. */
 /* Every invoice saved by this script is added to the "Print queue" tab as Waiting. The print agent on
  * the shop computer asks this web app for the next Waiting invoice, receives QuickBooks' own invoice
  * PDF (your QuickBooks invoice template, exactly as "Print or download" gives it), prints it on A6,
@@ -744,7 +749,7 @@ function saveOrdersToQuickBooks() {
  * wait in the queue and print in order when it is switched on. To reprint, set a row's Status back
  * to "Waiting". */
 
-var PRINT_COLS = ['Invoice no.', 'QuickBooks invoice ID', 'Customer', 'Queued', 'Status', 'Printed', 'Notes'];
+var PRINT_COLS = ['Invoice no.', 'QuickBooks invoice ID', 'Customer', 'Queued', 'Status', 'Printed', 'Notes', 'Open in QuickBooks'];
 var PRINT_RETRY_MIN = 10;                    // a job handed out but not confirmed is offered again after this
 
 function printSheet_() {
@@ -753,10 +758,41 @@ function printSheet_() {
     sh = ss.insertSheet('Print queue');
     sh.getRange(1, 1, 1, PRINT_COLS.length).setValues([PRINT_COLS]).setFontWeight('bold').setBackground('#fdf1dc');
     sh.setFrozenRows(1);
-    [120, 150, 220, 150, 90, 150, 300].forEach(function (w, k) { sh.setColumnWidth(k + 1, w); });
+    [120, 150, 220, 150, 90, 150, 300, 160].forEach(function (w, k) { sh.setColumnWidth(k + 1, w); });
     sh.getRange('B:B').setNumberFormat('@');
   }
   return sh;
+}
+
+function qboInvoiceLink_(invoiceId) {
+  return '=HYPERLINK("https://qbo.intuit.com/app/invoice?txnId=' + invoiceId + '","Open invoice")';
+}
+
+/** Run once: turns the Print queue tab into a printed-invoice tracker (Status dropdown, QuickBooks
+ *  links). Staff print from QuickBooks, then set Status to Printed; the time is filled in automatically. */
+function setupPrintTracking() {
+  var sh = printSheet_();
+  sh.getRange(1, 1, 1, PRINT_COLS.length).setValues([PRINT_COLS]).setFontWeight('bold').setBackground('#fdf1dc');
+  sh.setColumnWidth(8, 160);
+  var rule = SpreadsheetApp.newDataValidation().requireValueInList(['Waiting', 'Printed'], true).setAllowInvalid(true).build();
+  sh.getRange(2, 5, sh.getMaxRows() - 1, 1).setDataValidation(rule);
+  var last = sh.getLastRow();
+  if (last >= 2) {
+    var ids = sh.getRange(2, 2, last - 1, 1).getValues();
+    sh.getRange(2, 8, last - 1, 1).setFormulas(ids.map(function (r) { return [r[0] ? qboInvoiceLink_(r[0]) : '']; }));
+  }
+  return 'Print tracking ready';
+}
+
+/** Print queue edits: Status → Printed stamps the time; back to Waiting clears it. */
+function onPrintQueueEdit_(range) {
+  if (range.getColumn() !== 5 || range.getRow() < 2) return;
+  var sh = range.getSheet();
+  for (var r = range.getRow(); r < range.getRow() + range.getNumRows(); r++) {
+    var v = String(sh.getRange(r, 5).getValue());
+    if (v === 'Printed' && !sh.getRange(r, 6).getValue()) sh.getRange(r, 6).setValue(nowText_());
+    if (v === 'Waiting') sh.getRange(r, 6).setValue('');
+  }
 }
 
 function printKey_() {
@@ -768,7 +804,9 @@ function printKey_() {
 function nowText_() { return Utilities.formatDate(new Date(), TZ, 'd MMM yyyy, h:mm a'); }
 
 function queuePrint_(invoiceId, docNumber, customer) {
-  printSheet_().appendRow([docNumber, String(invoiceId), customer || '', nowText_(), 'Waiting', '', '']);
+  var sh = printSheet_();
+  sh.appendRow([docNumber, String(invoiceId), customer || '', nowText_(), 'Waiting', '', '']);
+  sh.getRange(sh.getLastRow(), 8).setFormula(qboInvoiceLink_(invoiceId));
 }
 
 /** Web API used by the print agent: ?print=next | done | fail &key=PRINT_KEY [&row=&doc=&msg=] */
