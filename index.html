@@ -128,7 +128,7 @@ footer{max-width:1240px;margin:0 auto;padding:0 max(5vw,16px) 100px;font-size:13
 .hm.show{display:flex}
 .hm .box{background:#fff;border-radius:18px;max-width:380px;width:100%;padding:20px 18px 16px;box-shadow:0 10px 40px rgba(0,0,0,.3);text-align:center;color:var(--plum)}
 .hm h3{margin:4px 0 6px;font-size:20px}
-.hm .hrs{font-size:22px;font-weight:800;color:var(--pinkd);margin:6px 0}
+.hm .hrs{font-size:21px;font-weight:800;color:var(--pinkd);margin:6px 0;line-height:1.35}
 .hm p{margin:6px 0;font-size:15px;line-height:1.4}
 .hm .btns{display:flex;flex-direction:column;gap:8px;margin-top:14px}
 .hm button{height:48px;border-radius:14px;font-size:16px;font-weight:800;border:2px solid var(--pink)}
@@ -213,8 +213,8 @@ footer{max-width:1240px;margin:0 auto;padding:0 max(5vw,16px) 100px;font-size:13
 <div class="hm" id="hm" role="dialog" aria-modal="true" aria-labelledby="hm-h">
   <div class="box">
     <div style="font-size:34px">🕗</div>
-    <h3 id="hm-h">Store &amp; delivery hours</h3>
-    <div class="hrs">8:00 AM – 9:00 PM</div>
+    <h3 id="hm-h">Delivery hours</h3>
+    <div class="hrs" id="hm-hrs"></div>
     <p id="hm-msg"></p>
     <div class="btns"><button type="button" class="ok" id="hm-ok">OK, send my order</button><button type="button" class="back" id="hm-back">Go back</button></div>
   </div>
@@ -418,9 +418,15 @@ $('form').addEventListener('submit',async e=>{
   if(!Object.keys(cart).length){$('err').textContent='Add at least one product first.';return}
   if(document.querySelector('input[name=pay]:checked').value==='Cash'&&cashSel()==='amount'&&!(parseFloat($('ca').value)>=totals().t)){$('err').textContent='Your subtotal changed. Please check the cash amount you\'ll pay with.';payUI();return}
   const how=document.querySelector('input[name=how]:checked').value;
-  $('hm-msg').innerHTML=how==='Delivery'
-    ?'We deliver between <b>8:00 AM and 9:00 PM</b>. Orders sent outside these hours will be prepared and delivered once we open.'
-    :'You can pick up your order between <b>8:00 AM and 9:00 PM</b>, once we tell you it is ready.';
+  if(how==='Delivery'){
+    $('hm-h').textContent='Delivery service (inside Terraverde)';
+    $('hm-hrs').innerHTML='9:00 AM – 11:00 AM<br>4:00 PM – 7:00 PM';
+    $('hm-msg').innerHTML='Orders received outside these times go out on the <b>next delivery schedule</b>. Outside Terraverde, delivery is by Lalamove once we tell you your order is ready.';
+  }else{
+    $('hm-h').textContent='Open for pick-up';
+    $('hm-hrs').innerHTML='8:30 AM – 9:30 PM';
+    $('hm-msg').innerHTML='You can pick up your order within these hours, once we tell you it is ready.';
+  }
   $('hm').classList.add('show');$('hm-ok').focus();
 });
 $('hm-back').addEventListener('click',()=>{$('hm').classList.remove('show')});
