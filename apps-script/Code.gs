@@ -738,12 +738,12 @@ function saveOrdersToQuickBooks() {
 
 /* ============================================================ print queue (A6, 1 copy, printed by the shop computer) */
 /* Every invoice saved by this script is added to the "Print queue" tab as Waiting. The print agent on
- * the shop computer asks this web app for the next Waiting invoice, receives it as an A6 PDF, prints
- * 1 copy and reports back, and the row becomes Printed. While that computer is off, invoices simply
+ * the shop computer asks this web app for the next Waiting invoice, receives QuickBooks' own invoice
+ * PDF (your QuickBooks invoice template, exactly as "Print or download" gives it), prints it on A6,
+ * 1 copy, and reports back, and the row becomes Printed. While that computer is off, invoices simply
  * wait in the queue and print in order when it is switched on. To reprint, set a row's Status back
  * to "Waiting". */
 
-var A6_W = 297.64, A6_H = 419.53;            // A6 in points (105 x 148 mm)
 var PRINT_COLS = ['Invoice no.', 'QuickBooks invoice ID', 'Customer', 'Queued', 'Status', 'Printed', 'Notes'];
 var PRINT_RETRY_MIN = 10;                    // a job handed out but not confirmed is offered again after this
 
@@ -787,8 +787,7 @@ function printApi_(q) {
         var due = st === 'Waiting' || (st === 'Sending' && now - sentAt > PRINT_RETRY_MIN * 60000);
         if (!due) continue;
         var rowNo = i + 2, doc = String(rows[i][0]);
-        var inv = qboGet_('invoice/' + rows[i][1]).Invoice;
-        var pdf = invoicePdfA6_(inv);
+        var pdf = qboInvoicePdf_(rows[i][1], doc);
         sh.getRange(rowNo, 5).setValue('Sending');
         qboProps_().setProperty('PRINTSENT_' + rowNo, String(now));
         return out({ ok: true, row: rowNo, doc: doc, file: 'Invoice ' + doc + '.pdf', pdf: Utilities.base64Encode(pdf.getBytes()) });
@@ -812,78 +811,39 @@ function printApi_(q) {
   } finally { lock.releaseLock(); }
 }
 
-function peso_(n) {
-  return '₱' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-
-/** Builds the A6 invoice PDF from a QuickBooks invoice object (temporary Google Doc, then trashed). */
-function invoicePdfA6_(inv) {
-  var doc = DocumentApp.create('Print ' + inv.DocNumber);
-  var body = doc.getBody(), H = DocumentApp.HorizontalAlignment;
-  body.setPageWidth(A6_W).setPageHeight(A6_H).setMarginTop(14).setMarginBottom(14).setMarginLeft(16).setMarginRight(16);
-  var p = function (text, size, bold, align) {
-    var par = body.appendParagraph(text);
-    par.setFontFamily('Arial').setFontSize(size || 8).setBold(!!bold).setSpacingBefore(0).setSpacingAfter(1);
-    if (align) par.setAlignment(align);
-    return par;
-  };
-  body.getParagraphs()[0].setText("Bunnypot's Pet Shop").setFontFamily('Arial').setFontSize(12).setBold(true).setAlignment(H.CENTER);
-  p('INVOICE  ' + inv.DocNumber, 10, true, H.CENTER);
-  var d = String(inv.TxnDate || '').split('-');
-  p('Date: ' + (d.length === 3 ? d[1] + '/' + d[2] + '/' + d[0] : inv.TxnDate) + '     Terms: ' + TERMS, 7.5, false, H.CENTER);
-  p('', 4);
-  p('Bill to', 8, true);
-  var a = inv.BillAddr || {};
-  ['Line1', 'Line2', 'Line3', 'Line4', 'Line5'].forEach(function (k) { if (a[k]) p(a[k], 8); });
-  p('', 4);
-  var rows = [['Item', 'Qty', 'Amount']];
-  (inv.Line || []).forEach(function (l) {
-    if (l.DetailType !== 'SalesItemLineDetail') return;
-    var det = l.SalesItemLineDetail || {};
-    var name = l.Description || (det.ItemRef && det.ItemRef.name) || '';
-    rows.push([name + (det.UnitPrice != null ? '  @ ' + peso_(det.UnitPrice) : ''), String(det.Qty == null ? '' : det.Qty), peso_(l.Amount)]);
-  });
-  var t = body.appendTable(rows);
-  t.setBorderWidth(0.5).setColumnWidth(0, 168).setColumnWidth(1, 26).setColumnWidth(2, 60);
-  for (var r = 0; r < t.getNumRows(); r++) for (var c = 0; c < 3; c++) {
-    var cell = t.getCell(r, c);
-    cell.setPaddingTop(1).setPaddingBottom(1).setPaddingLeft(2).setPaddingRight(2);
-    var cp = cell.getChild(0).asParagraph();
-    cp.setFontFamily('Arial').setFontSize(7.5).setBold(r === 0).setSpacingAfter(0);
-    if (c > 0) cp.setAlignment(H.RIGHT);
+/** QuickBooks' own PDF of the invoice (same as Print or download in QuickBooks). */
+function qboInvoicePdf_(invoiceId, docNumber) {
+  var url = QBO_API + qboProps_().getProperty('QBO_REALM') + '/invoice/' + invoiceId + '/pdf?minorversion=' + QBO_MINOR;
+  var opt = { method: 'get', muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + qboAccess_(), Accept: 'application/pdf' } };
+  var res = UrlFetchApp.fetch(url, opt);
+  if (res.getResponseCode() === 401) {
+    qboProps_().deleteProperty('QBO_EXPIRES');
+    opt.headers.Authorization = 'Bearer ' + qboAccess_();
+    res = UrlFetchApp.fetch(url, opt);
   }
-  p('', 4);
-  p('TOTAL  ' + peso_(inv.TotalAmt), 11, true, H.RIGHT);
-  if (inv.CustomerMemo && inv.CustomerMemo.value) { p('', 4); p(inv.CustomerMemo.value, 8, true, H.CENTER); }
-  p('Thank you for ordering!', 7.5, false, H.CENTER);
-  doc.saveAndClose();
-  var file = DriveApp.getFileById(doc.getId());
-  var pdf = file.getAs('application/pdf').setName('Invoice ' + inv.DocNumber + '.pdf');
-  file.setTrashed(true);
-  return pdf;
+  if (res.getResponseCode() >= 300) throw new Error('QuickBooks PDF error ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 200));
+  return res.getBlob().setName('Invoice ' + (docNumber || invoiceId) + '.pdf');
 }
 
-/** Run once from the editor after this update. Approves the Google Docs/Drive permission (used only to
- *  make the A6 PDF), creates the Print queue tab and shows the Printer key in Settings. */
+/** Run once from the editor after this update: creates the Print queue tab and shows the Printer key
+ *  in Settings. */
 function setupPrinting() {
   printSheet_();
   var st = ss_().getSheetByName('Settings');
   var have = st.getRange(2, 1, Math.max(st.getLastRow() - 1, 1), 1).getValues().map(function (r) { return r[0]; });
   if (have.indexOf('Printer key') < 0) st.appendRow(['Printer key', '', 'Secret for the print agent on the shop computer (paste into its config file). Do not share.']);
   setting_('Printer key', printKey_());
-  var test = DocumentApp.create('Print permission check');
-  DriveApp.getFileById(test.getId()).setTrashed(true);
   return 'Printing ready';
 }
 
-/** Editor helper: makes a sample A6 PDF of the latest online-order invoice and emails it to this
- *  account, to check the layout without printing. */
+/** Editor helper: emails QuickBooks' PDF of the latest invoice to this account, to check it without printing. */
 function emailSamplePrint() {
-  var sh = printSheet_();
-  if (sh.getLastRow() < 2) throw new Error('No invoices in the Print queue yet.');
-  var id = sh.getRange(sh.getLastRow(), 2).getValue();
-  var pdf = invoicePdfA6_(qboGet_('invoice/' + id).Invoice);
-  GmailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'A6 print sample', 'Sample of the A6 invoice print-out.', { attachments: [pdf] });
+  var sh = printSheet_(), inv;
+  if (sh.getLastRow() >= 2) inv = qboGet_('invoice/' + sh.getRange(sh.getLastRow(), 2).getValue()).Invoice;
+  else inv = (qboQuery_('select * from Invoice orderby MetaData.CreateTime desc maxresults 1').Invoice || [])[0];
+  if (!inv) throw new Error('No invoice found.');
+  var pdf = qboInvoicePdf_(inv.Id, inv.DocNumber);
+  GmailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'Print sample (QuickBooks invoice)', 'QuickBooks PDF of invoice ' + inv.DocNumber + '.', { attachments: [pdf] });
   return 'Sample emailed';
 }
 
