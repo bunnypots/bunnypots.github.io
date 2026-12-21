@@ -954,7 +954,12 @@ function gh_(method, path, body) {
   var opt = { method: method, muteHttpExceptions: true, contentType: 'application/json',
               headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' } };
   if (body) opt.payload = JSON.stringify(body);
-  var res = UrlFetchApp.fetch('https://api.github.com/repos/' + GH_REPO + path, opt);
+  var res, url = 'https://api.github.com/repos/' + GH_REPO + path;
+  for (var tries = 0; ; tries++) {
+    try { res = UrlFetchApp.fetch(url, opt); if (res.getResponseCode() < 500) break; } catch (e) { if (tries >= 3) throw e; }
+    if (tries >= 3) break;
+    Utilities.sleep(3000 * (tries + 1));           // brief network hiccups: try again
+  }
   var code = res.getResponseCode();
   if (code >= 300) throw new Error('GitHub ' + code + ' on ' + path + ': ' + res.getContentText().slice(0, 300));
   return code === 204 ? {} : JSON.parse(res.getContentText());
