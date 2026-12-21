@@ -918,6 +918,168 @@ function emailSamplePrint() {
   return 'Sample emailed';
 }
 
+/* ============================================================ product photo sync (QuickBooks → shop) */
+/* Once a day: finds QuickBooks products whose photo is new or changed, and sends those photos to the
+ * shop's GitHub "photos" folder in one commit. GitHub then makes the framed shop tiles by itself.
+ * Needs Script property GITHUB_TOKEN: a fine-grained GitHub token for repo bunnypots/bunnypots.github.io
+ * with "Contents: Read and write". Progress is listed in the "Photo sync" tab. */
+
+var GH_REPO = 'bunnypots/bunnypots.github.io', GH_BRANCH = 'main';
+var PHOTO_BASELINE = '2026-12-19T00:00:00+08:00';   // photos were copied from QuickBooks on this date
+var PHOTO_MAX_PER_RUN = 60;
+var PHOTO_EXTS = /\.(jpe?g|png|webp)$/i;
+
+function photoKey_(name) {
+  return String(name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
+}
+
+function photoSheet_() {
+  var ss = ss_(), sh = ss.getSheetByName('Photo sync');
+  if (!sh) {
+    sh = ss.insertSheet('Photo sync');
+    sh.getRange(1, 1, 1, 5).setValues([['QuickBooks item ID', 'Product', 'Photo file', 'QuickBooks photo updated', 'Sent to shop']])
+      .setFontWeight('bold').setBackground('#fdf1dc');
+    sh.setFrozenRows(1);
+    [130, 300, 320, 190, 190].forEach(function (w, k) { sh.setColumnWidth(k + 1, w); });
+    sh.getRange('A:A').setNumberFormat('@');
+  }
+  return sh;
+}
+
+function gh_(method, path, body) {
+  var token = qboProps_().getProperty('GITHUB_TOKEN');
+  if (!token) throw new Error('GITHUB_TOKEN is not set in Script properties.');
+  var opt = { method: method, muteHttpExceptions: true, contentType: 'application/json',
+              headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' } };
+  if (body) opt.payload = JSON.stringify(body);
+  var res = UrlFetchApp.fetch('https://api.github.com/repos/' + GH_REPO + path, opt);
+  var code = res.getResponseCode();
+  if (code >= 300) throw new Error('GitHub ' + code + ' on ' + path + ': ' + res.getContentText().slice(0, 300));
+  return code === 204 ? {} : JSON.parse(res.getContentText());
+}
+
+/** QuickBooks product photos: one per item (the newest), with item name and update time. */
+function qboItemPhotos_() {
+  var names = {}, start = 1, page;
+  do {
+    page = qboQuery_('select Id, Name from Item startposition ' + start + ' maxresults 1000').Item || [];
+    page.forEach(function (it) { names[it.Id] = it.Name; });
+    start += 1000;
+  } while (page.length === 1000);
+  var photos = {};
+  start = 1;
+  do {
+    page = qboQuery_('select * from Attachable startposition ' + start + ' maxresults 1000').Attachable || [];
+    page.forEach(function (a) {
+      if (!a.FileName || !PHOTO_EXTS.test(a.FileName) && !/^image\//i.test(a.ContentType || '')) return;
+      (a.AttachableRef || []).forEach(function (r) {
+        var ref = r.EntityRef || {};
+        if (ref.type !== 'Item' || !names[ref.value]) return;
+        var upd = (a.MetaData && a.MetaData.LastUpdatedTime) || '';
+        var cur = photos[ref.value];
+        if (!cur || upd > cur.updated) photos[ref.value] = { itemId: ref.value, name: names[ref.value], attId: a.Id, fileName: a.FileName, updated: upd };
+      });
+    });
+    start += 1000;
+  } while (page.length === 1000);
+  return photos;
+}
+
+/** Daily job (and editor button): sends new/changed QuickBooks product photos to the shop. */
+function syncPhotos() {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(60000)) return 'busy';
+  try {
+    var sh = photoSheet_(), last = sh.getLastRow(), done = {};
+    if (last >= 2) sh.getRange(2, 1, last - 1, 5).getValues().forEach(function (r, i) {
+      done[String(r[0])] = { row: i + 2, updated: String(r[3]) };
+    });
+    var photos = qboItemPhotos_();
+    // What the shop already has, by product key
+    var listing = gh_('get', '/contents/photos?ref=' + GH_BRANCH), have = {};
+    (Array.isArray(listing) ? listing : []).forEach(function (f) {
+      if (f.type === 'file' && PHOTO_EXTS.test(f.name)) {
+        var k = photoKey_(f.name.replace(PHOTO_EXTS, ''));
+        (have[k] = have[k] || []).push(f.path);
+      }
+    });
+    var todo = Object.keys(photos).map(function (id) { return photos[id]; }).filter(function (p) {
+      var d = done[p.itemId];
+      if (d) return p.updated > d.updated;
+      return !have[photoKey_(p.name)] || p.updated > PHOTO_BASELINE;   // first time: missing, or changed since the copy
+    });
+    // Record items that are already in the shop and unchanged, so they are not checked again
+    var now = nowText_(), newRows = [];
+    Object.keys(photos).forEach(function (id) {
+      var p = photos[id];
+      if (!done[id] && todo.indexOf(p) < 0) newRows.push([id, p.name, '(already in shop)', p.updated, now]);
+    });
+    if (newRows.length) sh.getRange(sh.getLastRow() + 1, 1, newRows.length, 5).setValues(newRows);
+    if (!todo.length) { setting_('Last message', 'Photo sync: no new photos — ' + Utilities.formatDate(new Date(), TZ, 'h:mm a')); return 'no new photos'; }
+
+    var batch = todo.slice(0, PHOTO_MAX_PER_RUN), tree = [], sent = [];
+    batch.forEach(function (p) {
+      try {
+        var att = qboGet_('attachable/' + p.attId).Attachable;
+        var res = UrlFetchApp.fetch(att.TempDownloadUri, { muteHttpExceptions: true });
+        if (res.getResponseCode() >= 300) throw new Error('download ' + res.getResponseCode());
+        var ext = ((p.fileName.match(PHOTO_EXTS) || ['.jpg'])[0]).toLowerCase();
+        var safe = String(p.name).replace(/[\\/:*?"<>|#%]+/g, ' ').replace(/\s+/g, ' ').trim();
+        var path = 'photos/' + safe + ext;
+        var blob = gh_('post', '/git/blobs', { content: Utilities.base64Encode(res.getBlob().getBytes()), encoding: 'base64' });
+        tree.push({ path: path, mode: '100644', type: 'blob', sha: blob.sha });
+        (have[photoKey_(p.name)] || []).forEach(function (old) { if (old !== path) tree.push({ path: old, mode: '100644', type: 'blob', sha: null }); });
+        sent.push({ p: p, path: path });
+      } catch (e) {
+        sent.push({ p: p, error: String(e.message || e) });
+      }
+    });
+    var ok = sent.filter(function (x) { return !x.error; });
+    if (ok.length) {
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          var head = gh_('get', '/git/ref/heads/' + GH_BRANCH).object.sha;
+          var base = gh_('get', '/git/commits/' + head).tree.sha;
+          var t = gh_('post', '/git/trees', { base_tree: base, tree: tree });
+          var c = gh_('post', '/git/commits', { message: 'Product photos from QuickBooks (' + ok.length + ')', tree: t.sha, parents: [head] });
+          gh_('patch', '/git/refs/heads/' + GH_BRANCH, { sha: c.sha });
+          break;
+        } catch (e) {
+          if (attempt === 2) throw e;
+          Utilities.sleep(5000);
+        }
+      }
+    }
+    sent.forEach(function (x) {
+      var d = done[x.p.itemId];
+      var row = [x.p.itemId, x.p.name, x.error ? 'Not sent: ' + x.error : x.path.replace('photos/', ''), x.error ? (d ? d.updated : '') : x.p.updated, now];
+      if (d) sh.getRange(d.row, 1, 1, 5).setValues([row]); else sh.appendRow(row);
+    });
+    var more = todo.length - batch.length;
+    var msg = 'Photo sync: ' + ok.length + ' photo(s) sent to the shop' + (sent.length - ok.length ? ', ' + (sent.length - ok.length) + ' failed' : '') + (more > 0 ? ', ' + more + ' more next run' : '');
+    setting_('Last message', msg + ' — ' + Utilities.formatDate(new Date(), TZ, 'h:mm a'));
+    return msg;
+  } finally { lock.releaseLock(); }
+}
+
+/** Editor helper: shows what the next sync would send, without sending anything. */
+function previewPhotoSync() {
+  var photos = qboItemPhotos_(), ids = Object.keys(photos);
+  var after = ids.filter(function (id) { return photos[id].updated > PHOTO_BASELINE; });
+  Logger.log('Products with a photo in QuickBooks: ' + ids.length + ' | changed since ' + PHOTO_BASELINE + ': ' + after.length);
+  after.slice(0, 30).forEach(function (id) { Logger.log(photos[id].name + '  (' + photos[id].updated + ')'); });
+  return ids.length + ' with photos, ' + after.length + ' changed';
+}
+
+/** Run once: daily photo sync at about 6 AM. */
+function setupPhotoSync() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'syncPhotos') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('syncPhotos').timeBased().everyDays(1).atHour(6).create();
+  photoSheet_();
+  return 'Photo sync runs daily around 6 AM';
+}
+
 /* ============================================================ Messenger ID ↔ QuickBooks customer links */
 /* Each Messenger account has a permanent ID that stays the same when the person changes their
  * Messenger name. Once a customer is known (matched by name, or you fix a "For Review" invoice in
