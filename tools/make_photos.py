@@ -26,6 +26,40 @@ if os.path.isdir(IMP):
             os.remove(zp)
     if not os.listdir(IMP):
         os.rmdir(IMP)
+# QuickBooks photo queue: photos/import/*.json = [{"name": product name, "url": temporary link, "ext": ".jpg"}]
+# written by the order sheet's daily photo sync. Each photo is downloaded and saved as photos/<product name><ext>,
+# replacing any older photo of the same product.
+import json as _json, urllib.request
+if os.path.isdir(IMP):
+    for q in sorted(os.listdir(IMP)):
+        qp = os.path.join(IMP, q)
+        if not q.lower().endswith(".json"):
+            continue
+        try:
+            items = _json.load(open(qp, encoding="utf-8"))
+        except Exception as e:
+            print("bad queue file", q, e); os.remove(qp); continue
+        for it in items:
+            name = re.sub(r'[\\/:*?"<>|#%]+', " ", str(it.get("name", ""))).strip()
+            ext = str(it.get("ext", ".jpg")).lower()
+            if not name or ext not in EXTS:
+                continue
+            try:
+                data = urllib.request.urlopen(urllib.request.Request(it["url"], headers={"User-Agent": "bunnypots-photo-sync"}), timeout=60).read()
+            except Exception as e:
+                print("download failed:", name, e); continue
+            k = re.sub(r"[^a-z0-9]", "", "".join(c for c in unicodedata.normalize("NFD", name.lower()) if not unicodedata.combining(c)).replace("&", "and"))
+            for f in os.listdir(SRC):
+                b, x = os.path.splitext(f)
+                if x.lower() in EXTS and os.path.isfile(os.path.join(SRC, f)) and f != name + ext:
+                    bk = re.sub(r"[^a-z0-9]", "", "".join(c for c in unicodedata.normalize("NFD", b.lower()) if not unicodedata.combining(c)).replace("&", "and"))
+                    if bk == k:
+                        os.remove(os.path.join(SRC, f))
+            open(os.path.join(SRC, name + ext), "wb").write(data)
+            print("photo from QuickBooks:", name + ext)
+        os.remove(qp)
+    if os.path.isdir(IMP) and not os.listdir(IMP):
+        os.rmdir(IMP)
 LOGO = Image.open("logo.jpg").convert("RGB")
 
 def key(name):
