@@ -919,8 +919,9 @@ function emailSamplePrint() {
 }
 
 /* ============================================================ product photo sync (QuickBooks → shop) */
-/* Once a day: finds QuickBooks products whose photo is new or changed, and sends those photos to the
- * shop's GitHub "photos" folder in one commit. GitHub then makes the framed shop tiles by itself.
+/* Once a day: finds QuickBooks products whose photo is new or changed and hands their download links
+ * to the shop's GitHub repo (photos/import/qbo-*.json). The GitHub photo step downloads them into
+ * photos/ (named after the product, replacing older photos) and makes the framed shop tiles.
  * Needs Script property GITHUB_TOKEN: a fine-grained GitHub token for repo bunnypots/bunnypots.github.io
  * with "Contents: Read and write". Progress is listed in the "Photo sync" tab. */
 
@@ -1018,38 +1019,30 @@ function syncPhotos() {
     if (newRows.length) sh.getRange(sh.getLastRow() + 1, 1, newRows.length, 5).setValues(newRows);
     if (!todo.length) { setting_('Last message', 'Photo sync: no new photos — ' + Utilities.formatDate(new Date(), TZ, 'h:mm a')); return 'no new photos'; }
 
-    var batch = todo.slice(0, PHOTO_MAX_PER_RUN), tree = [], sent = [];
+    // QuickBooks' temporary photo links are too long for Apps Script to download, so the links are
+    // handed to GitHub in a small queue file; the GitHub photo step downloads them (links last 15 min).
+    var batch = todo.slice(0, PHOTO_MAX_PER_RUN), queue = [], sent = [];
     batch.forEach(function (p) {
       try {
         var att = qboGet_('attachable/' + p.attId).Attachable;
-        var res = UrlFetchApp.fetch(att.TempDownloadUri, { muteHttpExceptions: true });
-        if (res.getResponseCode() >= 300) throw new Error('download ' + res.getResponseCode());
+        if (!att.TempDownloadUri) throw new Error('no download link');
         var ext = ((p.fileName.match(PHOTO_EXTS) || ['.jpg'])[0]).toLowerCase();
+        if (ext === '.jpeg') ext = '.jpg';
         var safe = String(p.name).replace(/[\\/:*?"<>|#%]+/g, ' ').replace(/\s+/g, ' ').trim();
-        var path = 'photos/' + safe + ext;
-        var blob = gh_('post', '/git/blobs', { content: Utilities.base64Encode(res.getBlob().getBytes()), encoding: 'base64' });
-        tree.push({ path: path, mode: '100644', type: 'blob', sha: blob.sha });
-        (have[photoKey_(p.name)] || []).forEach(function (old) { if (old !== path) tree.push({ path: old, mode: '100644', type: 'blob', sha: null }); });
-        sent.push({ p: p, path: path });
+        queue.push({ name: safe, url: att.TempDownloadUri, ext: ext });
+        sent.push({ p: p, path: 'photos/' + safe + ext });
       } catch (e) {
         sent.push({ p: p, error: String(e.message || e) });
       }
     });
     var ok = sent.filter(function (x) { return !x.error; });
-    if (ok.length) {
-      for (var attempt = 0; attempt < 3; attempt++) {
-        try {
-          var head = gh_('get', '/git/ref/heads/' + GH_BRANCH).object.sha;
-          var base = gh_('get', '/git/commits/' + head).tree.sha;
-          var t = gh_('post', '/git/trees', { base_tree: base, tree: tree });
-          var c = gh_('post', '/git/commits', { message: 'Product photos from QuickBooks (' + ok.length + ')', tree: t.sha, parents: [head] });
-          gh_('patch', '/git/refs/heads/' + GH_BRANCH, { sha: c.sha });
-          break;
-        } catch (e) {
-          if (attempt === 2) throw e;
-          Utilities.sleep(5000);
-        }
-      }
+    if (queue.length) {
+      var qname = 'photos/import/qbo-' + Utilities.formatDate(new Date(), TZ, 'yyyyMMdd-HHmmss') + '.json';
+      gh_('put', '/contents/' + qname.split('/').map(encodeURIComponent).join('/'), {
+        message: 'Product photos from QuickBooks (' + queue.length + ')',
+        content: Utilities.base64Encode(JSON.stringify(queue), Utilities.Charset.UTF_8),
+        branch: GH_BRANCH
+      });
     }
     sent.forEach(function (x) {
       var d = done[x.p.itemId];
