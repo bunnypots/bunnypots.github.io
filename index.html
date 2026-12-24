@@ -63,6 +63,8 @@ main{max-width:1240px;margin:0 auto;padding:18px max(5vw,16px) 120px}
 .step{display:flex;align-items:center;border:2px solid var(--pink);border-radius:12px;overflow:hidden}
 .step button{width:40px;height:40px;border:0;background:var(--tint);font-size:20px;font-weight:800;color:var(--pinkd)}
 .step span{min-width:30px;text-align:center;font-weight:800}
+.step span.kg{min-width:48px;font-size:14px;white-space:nowrap}
+.kilo{font-size:13px;color:var(--soft)}
 .empty{padding:48px 0;text-align:center;color:var(--soft)}
 [hidden]{display:none!important}
 .more{display:block;margin:20px auto 0;height:44px;padding:0 22px;border-radius:12px;border:2px solid var(--plum);background:transparent;font-weight:800}
@@ -262,6 +264,25 @@ const hid=s=>{let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))|0;return 'p'+(h>
 let updated='';
 /* Product photos: files in the photos/ folder, matched by product name (see photos/README.md) */
 const pkey=s=>String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/&/g,'and').replace(/[^a-z0-9]/g,'');
+/* Sold per kilo: customers can order these by 0.5 kg. Names must match QuickBooks. Prepacked items are not listed, so they stay whole packs. */
+const KILO=new Set(["Smartheart Kitten 1kg","Aozi Kitten 1kg","Powercat Kitten 1kg","Lucy Adult 1kg",
+ "Top Cat Adult 1kg","Zoi Cat Adult 1kg","Smartheart Adult 1kg","Whiskas Adult 1kg",
+ "Powercat Adult 1kg","PetYum Cat Food 1kg","Lucy All Ages 1kg","Princess Cat Maintenance 1kg",
+ "Cuties Catz Tuna 1kg","Cuties Catz Tuna and Shrimp 1kg","Special Cat 1kg","Princess Cat 1kg",
+ "Aozi Cat for All Ages - Organic 1kg","Freya Cat Food 1kg","Special Cat Urinary Care 1kg","Whooppy Puppy 1kg",
+ "Top Breed Puppy 1kg","Special Dog Puppy 1kg","Beefpro Puppy 1kg","Aozi Dog Puppy 1kg",
+ "Pedigree Puppy 1kg","Holistic Puppy 1kg","Vitality High Energy Puppy 1kg","Zoi Dog Adult 1kg",
+ "Whooppy Adult 1kg","Pet One Beef Teriyaki Adult 1kg","Top Breed Adult 1kg","Nutrichunks Adult Maintenance 1kg",
+ "Special Dog Adult 1kg","Pedigree Adult 1kg","Beefpro Adult 1kg","Pedigree Adult Mini 1kg",
+ "Chef's Special Adult 1kg","Aozi Dog Adult 1kg","Holistic Adult 1kg","Vitality Classic Adult 1kg",
+ "Vitality Valuemeal Adult 1kg","Chef's Special Senior 1kg","Integra 3000","African Mix 1kg",
+ "Lucky Pets Kitten 1kg","Lucky Pets All Ages 1kg","Beefy Adult 1kg","Hearty Cat Adult 1kg",
+ "Chef's Special Puppy 1kg","Nutrichunks Adult Optimum 1kg","Nutrichunks Puppy 1kg","Vitality Valuemeal Puppy 1kg",
+ "Whiskas Kitten 1kg"].map(pkey));
+const stepOf=p=>p.kilo?.5:1;
+/* Line total: half-kilo quantities are rounded up to the next whole peso (the order script does the same) */
+const lineAmt=(p,n)=>{const a=Math.round(n*p.price*100)/100;return n%1?Math.ceil(a):a};
+const qtyText=(p,n)=>p.kilo?n+' kg':String(n);
 let PHOTOS={};
 async function getPhotos(){
   try{const r=await fetch('photos/index.json?'+Date.now(),{cache:'no-store'});if(r.ok){const d=await r.json();PHOTOS=d&&d.photos||{}}}catch(e){}
@@ -280,7 +301,7 @@ async function getStock(){
 async function load(){
   const d=await getStock();const rows=Array.isArray(d)?d:d.items;updated=d.updated||'';
   if(/GMT|T\d\d:/.test(updated)){const dt=new Date(updated);if(!isNaN(dt))updated=dt.toLocaleString('en-US',{timeZone:'Asia/Manila',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'})+' (Manila time)'}
-  items=rows.map(([name,price,stock])=>({id:hid(name),name,price,max:Math.floor(stock),cat:catOf(name)})).filter(p=>p.max>=1);
+  items=rows.map(([name,price,stock])=>{const kilo=KILO.has(pkey(name));return{id:hid(name),name,price,kilo,max:kilo?Math.floor(stock*2)/2:Math.floor(stock),cat:catOf(name)}}).filter(p=>p.max>0);
   $('asof').textContent=updated?'Stock as of '+updated+'.':'';
 }
 function drawChips(){
@@ -293,7 +314,7 @@ function reconcile(){
   for(const k of Object.keys(cart)){
     const p=items.find(x=>x.name===k);
     if(!p){ch.push(`${k} is now out of stock and was removed.`);delete cart[k]}
-    else if(cart[k]>p.max){ch.push(`${k}: only ${p.max} left, so your quantity was changed from ${cart[k]} to ${p.max}.`);cart[k]=p.max}
+    else if(cart[k]>p.max){ch.push(`${k}: only ${qtyText(p,p.max)} left, so your quantity was changed from ${qtyText(p,cart[k])} to ${qtyText(p,p.max)}.`);cart[k]=p.max}
   }
   save();return ch;
 }
@@ -312,7 +333,7 @@ function list(){
 }
 function control(p){
   const n=cart[p.name]||0;
-  return n?`<div class="step"><button data-dec="${p.id}" aria-label="One less">−</button><span>${n}</span><button data-inc="${p.id}" aria-label="One more" ${n>=p.max?'disabled':''}>+</button></div>`
+  return n?`<div class="step"><button data-dec="${p.id}" aria-label="${p.kilo?'Half a kilo less':'One less'}">−</button><span${p.kilo?' class="kg"':''}>${qtyText(p,n)}</span><button data-inc="${p.id}" aria-label="${p.kilo?'Half a kilo more':'One more'}" ${n>=p.max?'disabled':''}>+</button></div>`
           :`<button class="add" data-inc="${p.id}">Add</button>`;
 }
 function render(){
@@ -322,7 +343,8 @@ function render(){
     ${PHOTOS[pkey(p.name)]?`<div class="thumb ph" data-cat="${esc(p.cat)}"><img src="photos/small/${encodeURIComponent(PHOTOS[pkey(p.name)])}" alt="${esc(p.name)}" loading="lazy" onerror="noPhoto(this)"></div>`
       :`<div class="thumb"><svg viewBox="0 0 120 110" aria-hidden="true">${ICON[p.cat]}</svg></div>`}
     <div class="cat">${esc(p.cat)}</div><h3>${esc(p.name)}</h3>
-    ${p.max<=3?`<div class="low">Only ${p.max} left</div>`:''}
+    ${p.max<=3?`<div class="low">Only ${qtyText(p,p.max)} left</div>`:''}
+    ${p.kilo?'<div class="kilo">Per kilo. You can order 0.5 kg.</div>':''}
     <div class="foot"><span class="price">${peso(p.price)}</span><span class="ctl">${control(p)}</span></div></article>`).join('')
     :'<p class="empty">No products match that search. Try another word or category.</p>';
   $('more').hidden=l.length<=limit;
@@ -330,16 +352,18 @@ function render(){
 function refreshCard(p){const c=document.querySelector('#'+p.id+' .ctl');if(c)c.innerHTML=control(p)}
 function change(id,d){
   const p=items.find(x=>x.id===id);if(!p)return;
-  const n=Math.max(0,Math.min(p.max,(cart[p.name]||0)+d));
+  const had=cart[p.name]||0;
+  /* per-kilo items start at 1 kg, then go up or down by 0.5 kg */
+  const n=Math.max(0,Math.min(p.max,had?had+d*stepOf(p):(d>0?1:0)));
   if(n)cart[p.name]=n;else delete cart[p.name];
   save();refreshCard(p);$('done').classList.remove('show');renderCart();
 }
-function totals(){let c=0,t=0;for(const k in cart){const p=items.find(x=>x.name===k);if(p){c+=cart[k];t+=cart[k]*p.price}}return{c,t}}
+function totals(){let c=0,t=0;for(const k in cart){const p=items.find(x=>x.name===k);if(p){c+=p.kilo?1:cart[k];t+=lineAmt(p,cart[k])}}return{c,t}}
 function renderCart(){
   const {c,t}=totals();try{payUI();stepState()}catch(e){}
   $('cartbtn').hidden=!c;$('cartcount').textContent=c;$('carttotal').textContent=peso(t);$('sum').textContent=peso(t);
   const ks=Object.keys(cart);
-  $('lines').innerHTML=ks.length?ks.map(k=>{const p=items.find(x=>x.name===k);return `<div class="line"><span class="n">${esc(k)}<br><small>${peso(p.price)} each</small></span><span class="s">${peso(p.price*cart[k])}</span>
+  $('lines').innerHTML=ks.length?ks.map(k=>{const p=items.find(x=>x.name===k);return `<div class="line"><span class="n">${esc(k)}<br><small>${peso(p.price)} ${p.kilo?'per kilo':'each'}</small></span><span class="s">${peso(lineAmt(p,cart[k]))}</span>
     <span class="ctl">${control(p)}<button class="rm" data-rm="${p.id}">Remove</button></span></div>`}).join('')
     :'<p class="empty">Your order is empty. Add a few things your pet will love.</p>';
 }
@@ -347,7 +371,7 @@ function orderText(){
   const {t}=totals();const how=document.querySelector('input[name=how]:checked').value;
   const pay=document.querySelector('input[name=pay]:checked').value;
   const no='BP-'+new Date().toISOString().slice(2,16).replace(/\D/g,'');
-  const ls=Object.keys(cart).map(k=>{const p=items.find(x=>x.name===k);return `• ${cart[k]} x ${k} @ ${peso(p.price)} = ${peso(p.price*cart[k])}`});
+  const ls=Object.keys(cart).map(k=>{const p=items.find(x=>x.name===k);return `• ${cart[k]} x ${k} @ ${peso(p.price)} = ${peso(lineAmt(p,cart[k]))}`});
   const nt=$('nt').value.trim();
   return [`NEW ORDER ${no} – Bunnypot's Pet Shop`,'','Selected items:',...ls,'',`Subtotal: ${peso(t)}`,
    how==='Delivery'?'Shipping: Free within Terraverde; other areas via Lalamove':'',
