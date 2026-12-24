@@ -22,6 +22,8 @@ var REVIEW_CUSTOMER = 'Online Order - For Review';
 var TERMS = 'Due on receipt';
 var NOTE_PICKUP = 'Please pay upon pick-up.';
 var NOTE_DELIVERY = 'Please pay once delivery is completed.';
+// Closed every Sunday and on these dates (first day, last day). Keep the same as CLOSED in the shop page (index.html).
+var CLOSED_DATES = [['2026-12-25', '2026-12-27'], ['2027-01-01', '2027-01-03']];
 var EXCLUDED_ITEMS = [/neuter\s*\/\s*spay reservation fee/i];
 
 var ORDER_COLS = ['Messenger name', 'Order message (paste here)', 'Order no.', 'QuickBooks customer',
@@ -313,6 +315,19 @@ function parseOrder_(text) {
   return order;
 }
 
+/** Invoice date: today, or the next open day when the shop is closed today. */
+function invoiceDay_(now) {
+  var d = now;
+  for (var i = 0; i < 60; i++) {
+    var ymd = Utilities.formatDate(d, TZ, 'yyyy-MM-dd');
+    var closed = Utilities.formatDate(d, TZ, 'u') === '7' ||
+      CLOSED_DATES.some(function (r) { return ymd >= r[0] && ymd <= r[1]; });
+    if (!closed) return d;
+    d = new Date(d.getTime() + 24 * 60 * 60 * 1000);
+  }
+  return now;
+}
+
 /** Line total. Half-kilo quantities are rounded up to the next whole peso, the same as on the shop page. */
 function lineAmount_(qty, price) {
   var a = Math.round(qty * price * 100) / 100;
@@ -408,7 +423,7 @@ function prepareInvoices() {
   var orders = ss.getSheetByName('Orders');
   var last = orders.getLastRow();
   if (last < 2) return;
-  var now = new Date();
+  var now = invoiceDay_(new Date());
   var prefix = Utilities.formatDate(now, TZ, 'yyyyMMdd');
   var dateText = Utilities.formatDate(now, TZ, 'MM/dd/yyyy');
   var lastNo = String(setting_('Last invoice no. used today') || '');
@@ -672,7 +687,7 @@ function saveOrdersToQuickBooks() {
   var customers = cv.getLastRow() > 1 ? cv.getRange(2, 1, cv.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]); }).filter(String) : [];
   var psids = orders.getRange(2, 9, last - 1, 1).getValues().map(function (r) { return String(r[0] || '').trim(); });
   var links = readLinks_();
-  var props = qboProps_(), now = new Date();
+  var props = qboProps_(), now = invoiceDay_(new Date());
   var dateIso = Utilities.formatDate(now, TZ, 'yyyy-MM-dd'), prefix = Utilities.formatDate(now, TZ, 'yyyyMMdd');
   var saved = 0, fix = 0;
   orders.getRange(2, 1, last - 1, ORDER_COLS.length).getValues().forEach(function (r, i) {
