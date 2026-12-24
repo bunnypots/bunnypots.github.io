@@ -679,8 +679,47 @@ function addrLines_(c, name) {
   return lines;
 }
 
-/** Saves every new order row in the Orders sheet as a QuickBooks invoice. */
-function saveOrdersToQuickBooks() {
+/** Orders that failed before. They are tried again only with the "Retry unsaved orders" button. */
+var RETRY_STATUS = /^(Needs fixing|QuickBooks error|Check first|Make invoice)/i;
+
+/** When an order was made, from its number (BP-yymmddhhmm in UTC). Three days ago when it has no such number. */
+function orderTime_(orderNo) {
+  var m = String(orderNo || '').match(/^BP-(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)/);
+  return m ? new Date(Date.UTC(2000 + Number(m[1]), m[2] - 1, Number(m[3]), Number(m[4]), Number(m[5]))) : new Date(Date.now() - 3 * 864e5);
+}
+
+/** Before a failed order is tried again: looks for an invoice already in QuickBooks for it.
+ *  Returns { saved: invoice } when this script already made it, { check: [invoices] } when an invoice made by
+ *  hand after the order has the same items, the same total, or the same customer and one of the items. */
+function findInvoice_(order, name, custId, total, lines) {
+  var since = Utilities.formatDate(new Date(orderTime_(order.orderNo).getTime() - 10 * 60000), TZ, "yyyy-MM-dd'T'HH:mm:ssXXX");
+  var all = [], page, start = 1;
+  do {
+    page = qboQuery_("select * from Invoice where MetaData.CreateTime >= '" + since + "' orderby MetaData.CreateTime startposition " + start + ' maxresults 500').Invoice || [];
+    all = all.concat(page); start += 500;
+  } while (page.length === 500);
+  var items = function (ls) {
+    var q = {};
+    ls.forEach(function (l) { var d = l.SalesItemLineDetail; if (d && d.ItemRef && l.DetailType === 'SalesItemLineDetail') q[d.ItemRef.value] = (q[d.ItemRef.value] || 0) + Number(d.Qty || 0); });
+    return q;
+  };
+  var key = function (q) { return Object.keys(q).sort().map(function (k) { return k + 'x' + q[k]; }).join(); };
+  var mine = items(lines), saved = null, check = [];
+  all.forEach(function (v) {
+    var memo = String(v.PrivateNote || '');
+    if (/^Online order /.test(memo)) {
+      if (order.orderNo && memo.indexOf('Online order ' + order.orderNo + ' |') === 0 && memo.indexOf('Messenger name: ' + name) > 0) saved = v;
+      return;
+    }
+    var q = items(v.Line || []), shared = Object.keys(q).some(function (k) { return mine[k]; });
+    if (key(q) === key(mine) || Math.abs(Number(v.TotalAmt) - total) < 0.005 || (shared && v.CustomerRef.value === custId)) check.push(v);
+  });
+  return { saved: saved, check: check };
+}
+
+/** Saves every new order row in the Orders sheet as a QuickBooks invoice. Orders that failed before are
+ *  skipped unless retry is true (the button), so an order staff invoiced by hand is not invoiced again. */
+function saveOrdersToQuickBooks(retry) {
   var ss = ss_(), orders = ss.getSheetByName('Orders'), last = orders.getLastRow();
   if (last < 2) return 0;
   var products = {};
@@ -696,7 +735,7 @@ function saveOrdersToQuickBooks() {
   var saved = 0, fix = 0;
   orders.getRange(2, 1, last - 1, ORDER_COLS.length).getValues().forEach(function (r, i) {
     var rowNo = i + 2, name = String(r[0]).trim(), text = String(r[1]), status = String(r[6]);
-    if (!name || !text || /^(Ready|Imported|Saved)/.test(status)) return;
+    if (!name || !text || (status.trim() && !(retry === true && RETRY_STATUS.test(status)))) return;
     var order = parseOrder_(text);
     if (order.orderNo && props.getProperty('DONE_' + order.orderNo)) {
       orders.getRange(rowNo, 3, 1, 6).setValues([[order.orderNo, '', props.getProperty('DONE_' + order.orderNo), '', 'Saved (duplicate message ignored)', '']]);
@@ -746,6 +785,22 @@ function saveOrdersToQuickBooks() {
       return;
     }
     try {
+      if (status.trim()) {
+        var found = findInvoice_(order, name, cust.Id, total, lines);
+        if (found.saved) {
+          if (order.orderNo) props.setProperty('DONE_' + order.orderNo, found.saved.DocNumber);
+          orders.getRange(rowNo, 3, 1, 6).setValues([[order.orderNo, found.saved.CustomerRef.name, found.saved.DocNumber, Number(found.saved.TotalAmt), 'Saved in QuickBooks', 'Invoice was already in QuickBooks.']]);
+          saved++;
+          return;
+        }
+        if (found.check.length && !/^Make invoice/i.test(status)) {
+          orders.getRange(rowNo, 3, 1, 6).setValues([[order.orderNo, custName, '', total, 'Check first', 'May already be invoiced: ' +
+            found.check.slice(0, 3).map(function (v) { return v.DocNumber + ' ' + v.CustomerRef.name + ' ' + peso_(Number(v.TotalAmt)); }).join('; ') +
+            '. If it is this order, type Saved in Status. If not, type Make invoice, then press Retry unsaved orders.']]);
+          fix++;
+          return;
+        }
+      }
       var invDay = invoiceDay_(now, order.how);
       var dateIso = Utilities.formatDate(invDay, TZ, 'yyyy-MM-dd'), prefix = Utilities.formatDate(invDay, TZ, 'yyyyMMdd');
       var docNumber = qboNextDocNumber_(dateIso, prefix);

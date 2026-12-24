@@ -16,15 +16,15 @@ function dashButtons_() {
       var r = syncPhotos();
       return r === 'busy' ? 'Busy. Please try again in a minute.' : r;
     }],
-    ['Retry unsaved orders', 'Saves failed orders as invoices again. If you already made one by hand, type "Saved" in its Status first to avoid a double invoice.', function () {
+    ['Retry unsaved orders', 'Saves failed orders as invoices again. First checks QuickBooks for an invoice already made, to avoid doubles.', function () {
       return dashLocked_(function () {
         if (!qboConnected_()) return 'QuickBooks is not connected.';
         var before = dashUnsaved_();
         if (!before) return 'No unsaved orders.';
-        saveOrdersToQuickBooks();
+        saveOrdersToQuickBooks(true);
         SpreadsheetApp.flush();
         var left = dashUnsaved_();
-        return (before - left) + ' order(s) saved' + (left ? ', ' + left + ' still need fixing. See the Orders tab.' : '.');
+        return (before - left) + ' order(s) saved' + (left ? ', ' + left + ' need attention. See the Orders tab.' : '.');
       });
     }],
     ['Check sacks', 'Updates the Sacks tab. If automatic opening is on, also opens sacks for items at 1 kg or less. Runs by itself every 30 minutes.', function () {
@@ -56,10 +56,10 @@ function dashLocked_(fn) {
   try { return fn(); } finally { lock.releaseLock(); }
 }
 
-/** Orders that are not saved, imported or ready yet. */
+/** Orders that failed and are waiting for a retry. */
 function dashUnsaved_() {
   var sh = ss_().getSheetByName('Orders'), last = sh.getLastRow();
-  return last < 2 ? 0 : sh.getRange(2, 1, last - 1, 7).getValues().filter(function (r) { return r[0] && r[1] && !/^(Ready|Imported|Saved)/.test(String(r[6])); }).length;
+  return last < 2 ? 0 : sh.getRange(2, 1, last - 1, 7).getValues().filter(function (r) { return r[0] && r[1] && RETRY_STATUS.test(String(r[6])); }).length;
 }
 
 /** The row of a label in column B (0 when missing). */
@@ -146,7 +146,7 @@ function dashboardSetup() {
 
   r++; head(r++, 'Status', '', '');
   var set = function (label) { return '=IFERROR(VLOOKUP("' + label + '",Settings!A:B,2,FALSE),"")'; }, first = r;
-  [['Orders to fix', '=COUNTIF(Orders!G2:G,"Needs fixing*")+COUNTIF(Orders!G2:G,"QuickBooks error*")', 'Orders not saved in QuickBooks. Read column H in the Orders tab.'],
+  [['Orders to fix', '=COUNTIF(Orders!G2:G,"Needs fixing*")+COUNTIF(Orders!G2:G,"QuickBooks error*")+COUNTIF(Orders!G2:G,"Check first*")+COUNTIF(Orders!G2:G,"Make invoice*")', 'Orders not saved in QuickBooks. Read column H in the Orders tab.'],
    ['Sacks to check', '=COUNTIF(Sacks!F4:F,"*CHECK*")+COUNTIF(Sacks!F4:F,"Error*")', 'Sacks with a problem, such as negative stock. See the Status column in the Sacks tab.'],
    ['Invoices to print', "=COUNTIF('Print queue'!E2:E,\"Waiting\")", 'Invoices still marked Waiting in the Print queue tab.'],
    ['Stock updated', set('Stock updated'), 'Time of the latest stock email from QuickBooks (4 times a day).'],
