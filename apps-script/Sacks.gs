@@ -1,15 +1,17 @@
 /* ============================================================ sacks → per-kilo stock */
 /* When a per-kilo item is down to 1 kg or less (or negative) and a sack is on record, one sack is taken
- * off stock and its kilos are added to the per-kilo item, as an inventory adjustment in QuickBooks.
+ * off stock and its kilos are added to the per-kilo item at the same cost, as a zero-total expense in
+ * QuickBooks (the same entry staff used to make by hand).
  * "Sacks" tab: the list and the on/off tick box (B1). "Sack log" tab: every sack opened.
  * Separate from the order code: nothing here changes orders or invoices. */
 
 var SACK_TAB = 'Sacks', SACK_LOG = 'Sack log', SACK_FIRST = 4;       // the list starts on row 4
 var SACK_LOW_KG = 1;                                               // open a sack at this many kilos or less
-var SACK_ACCOUNT = '96';                                           // QuickBooks account "Inventory Adjustments"
+var SACK_ACCOUNT = '29', SACK_PAYEE = '1184', SACK_PAYMETHOD = '5';  // "Cash and cash equivalents", "Bunnypot's Pet Shop", as in the manual entries
 var SACK_MAX = 15;                                                 // most sacks opened in one check
 var SACK_COLS = ['Per-kilo item', 'Sack', 'Kilos per sack', 'Use', 'Open 1 now', 'Status', 'Per-kilo ID', 'Sack ID'];
-var SACK_LOG_COLS = ['Date', 'Per-kilo item', 'Sack', 'Kilos added', 'Kilos before', 'Kilos after', 'Sacks left', 'How', 'QuickBooks adjustment ID'];
+var SACK_LOG_COLS = ['Date', 'Per-kilo item', 'Sack', 'Kilos added', 'Kilos before', 'Kilos after', 'Sacks left', 'How', 'QuickBooks ID', 'Sack cost'];
+var SACK_KG = { 'Beefpro Adult 22.73kg': 22.5, 'Beefpro Puppy 22.73kg': 22.5 };   // kilos used when different from the name
 var SACK_SPECIAL = {                                               // names that do not match by themselves
   'Powercat Adult 1kg': ['Powercat Adult-Tuna 8kg', 'Powercat Adult-Fish 8kg'],
   'Nutrichunks Adult Maintenance 1kg': ['Nutrichunks Adult M 10kg', 'Nutrichunks Adult M 20kg'],
@@ -38,7 +40,7 @@ function sackPairs_(items) {
     if (!special && !(kg(name) === 1 && (/dry food/i.test(k.FullyQualifiedName || '') || /^african mix/i.test(name)))) return;
     var sacks = special ? special.map(function (n) { return byName[n]; }).filter(Boolean)
       : items.filter(function (s) { return kg(s.Name) > 1 && base(s.Name) === base(name); });
-    sacks.sort(function (a, b) { return kg(a.Name) - kg(b.Name); }).forEach(function (s) { pairs.push([k, s, kg(s.Name)]); });
+    sacks.sort(function (a, b) { return kg(a.Name) - kg(b.Name); }).forEach(function (s) { pairs.push([k, s, SACK_KG[clean(s.Name)] || kg(s.Name)]); });
   });
   return pairs.sort(function (a, b) { return clean(a[0].Name).localeCompare(clean(b[0].Name)) || a[2] - b[2]; });
 }
@@ -77,16 +79,42 @@ function sackRows_(sh) {
 
 function sackQty_(id) { return Math.round(Number(qboGet_('item/' + id).Item.QtyOnHand) * 1000) / 1000; }
 
-/** Opens one sack in QuickBooks. Stock is read again right before, so a sack is never opened twice by mistake. */
-function openSack_(r, how) {
-  var k = sackQty_(r.kid), s = sackQty_(r.sid);
+/** What each item is worth in QuickBooks now: { item ID: { qty, value } }, from the Inventory Valuation Summary. */
+function sackCosts_() {
+  var rep = qboGet_('reports/InventoryValuationSummary?report_date=' + Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd')), out = {};
+  var titles = rep.Columns.Column.map(function (c) { return String(c.ColTitle).toLowerCase(); });
+  var q = titles.indexOf('qty'), v = titles.indexOf('asset value');
+  if (q < 0 || v < 0) throw new Error('The QuickBooks valuation report has changed. Nothing was opened.');
+  (function walk(rows) {
+    (rows || []).forEach(function (r) {
+      if (r.ColData && r.ColData[0].id) out[r.ColData[0].id] = { qty: num_(r.ColData[q].value), value: num_(r.ColData[v].value) };
+      if (r.Rows) walk(r.Rows.Row);
+    });
+  })((rep.Rows || {}).Row);
+  return out;
+}
+
+/** Opens one sack in QuickBooks. Stock is read again right before, so a sack is never opened twice by mistake.
+ *  The kilos go in at exactly the cost of the sack taken out, so inventory value and cost of sales do not change. */
+function openSack_(r, how, costs) {
+  var k = sackQty_(r.kid), item = qboGet_('item/' + r.sid).Item, s = Number(item.QtyOnHand);
   if (!(s >= 1) || (how === 'Automatic' && k > SACK_LOW_KG)) return null;
-  var a = qboCall_('post', 'inventoryadjustment', {
-    TxnDate: Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'), AdjustAccountRef: { value: SACK_ACCOUNT }, PrivateNote: 'Opened 1 sack - ' + r.sack,
-    Line: [[r.sid, -1], [r.kid, r.kg]].map(function (x) { return { DetailType: 'ItemAdjustmentLineDetail', ItemAdjustmentLineDetail: { ItemRef: { value: x[0] }, QtyDiff: x[1] } }; })
-  }).InventoryAdjustment;
-  var after = Math.round((k + r.kg) * 1000) / 1000;
-  ss_().getSheetByName(SACK_LOG).appendRow([nowText_(), r.kilo, r.sack, r.kg, k, after, s - 1, how, String(a.Id)]);
+  var c = costs[r.sid], cost = c && c.qty > 0 ? Math.round(c.value / c.qty * 100) / 100 : 0, listed = Number(item.PurchaseCost) || 0;
+  if (!(cost > 0) || (listed && Math.abs(cost - listed) > listed * 0.5)) throw new Error('sack cost looks wrong (' + cost + '). Not opened.');
+  var line = function (id, name, qty, rate, amount) {
+    return { Description: name, Amount: amount, DetailType: 'ItemBasedExpenseLineDetail',
+             ItemBasedExpenseLineDetail: { ItemRef: { value: id }, Qty: qty, UnitPrice: rate, BillableStatus: 'NotBillable', TaxCodeRef: { value: 'NON' } } };
+  };
+  var now = new Date();
+  var p = qboCall_('post', 'purchase', {
+    PaymentType: 'Cash', AccountRef: { value: SACK_ACCOUNT }, PaymentMethodRef: { value: SACK_PAYMETHOD }, EntityRef: { value: SACK_PAYEE, type: 'Vendor' },
+    TxnDate: Utilities.formatDate(now, TZ, 'yyyy-MM-dd'), DocNumber: 'SACK-' + Utilities.formatDate(now, TZ, 'yyMMdd-HHmmss'), PrivateNote: 'Opened 1 sack - ' + r.sack,
+    Line: [line(r.sid, r.sack, -1, cost, -cost), line(r.kid, r.kilo, r.kg, Math.round(cost / r.kg * 1e7) / 1e7, cost)]
+  }).Purchase;
+  c.value -= cost; c.qty -= 1;
+  var after = Math.round((k + r.kg) * 1000) / 1000, log = ss_().getSheetByName(SACK_LOG);
+  if (!log.getRange(1, 10).getValue()) log.getRange(1, 9, 1, 2).setValues([['QuickBooks ID', 'Sack cost']]).setFontWeight('bold').setBackground('#fff5e6');
+  log.appendRow([nowText_(), r.kilo, r.sack, r.kg, k, after, s - 1, how, String(p.Id), cost]);
   return { kilos: after, sacks: s - 1 };
 }
 
@@ -97,14 +125,15 @@ function sacksCheck() {
   try {
     var sh = ss_().getSheetByName(SACK_TAB);
     if (!sh || !qboConnected_()) return 'not ready';
-    var on = sh.getRange('B1').getValue() === true, rows = sackRows_(sh), qty = {}, opened = 0, errors = 0, failed = {};
+    var on = sh.getRange('B1').getValue() === true, rows = sackRows_(sh), qty = {}, opened = 0, errors = 0, failed = {}, costs = null;
     sackItems_().forEach(function (i) { qty[i.Id] = Number(i.QtyOnHand); });
     if (on) {
       for (var i = 0; i < rows.length && opened < SACK_MAX; i++) {
         var r = rows[i];
         while (r.use && opened < SACK_MAX && qty[r.kid] <= SACK_LOW_KG && qty[r.sid] >= 1) {
           try {
-            var res = openSack_(r, 'Automatic');
+            costs = costs || sackCosts_();
+            var res = openSack_(r, 'Automatic', costs);
             if (!res) { qty[r.kid] = sackQty_(r.kid); qty[r.sid] = sackQty_(r.sid); break; }
             qty[r.kid] = res.kilos; qty[r.sid] = res.sacks; opened++;
           } catch (e) { failed[r.row] = 'Error: ' + (e.message || e); errors++; break; }
@@ -147,7 +176,7 @@ function onSackEdit(e) {
   lock.waitLock(60000);
   try {
     var r = sackRows_(sh).filter(function (x) { return x.row === row; })[0];
-    var res = r && openSack_(r, 'Manual');
+    var res = r && openSack_(r, 'Manual', sackCosts_());
     sh.getRange(row, 6).setValue(res ? res.kilos + ' kg, ' + res.sacks + ' sack(s) - opened ' + nowText_() : 'No sack on record. Nothing was changed.');
   } catch (err) {
     sh.getRange(row, 6).setValue('Error: ' + (err.message || err));
