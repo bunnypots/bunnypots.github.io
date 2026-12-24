@@ -298,7 +298,9 @@ window.addEventListener('pageshow',e=>{let sent=false;try{sent=!!localStorage.ge
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible')return;let sent='';try{sent=localStorage.getItem('bp-sent')||''}catch(err){}
   if(sent==='pre')location.reload()});
 const save=()=>{try{localStorage.setItem('bp-cart',JSON.stringify(cart))}catch(e){}};
-const catOf=n=>CATS.find(([,r])=>r.test(n))[0];
+/* Food brands whose names look like another category (e.g. "Vitality" looks like vitamins). Checked before the list above. */
+const FOOD=[['Dog food',/^(vitality|beefy|canine cravings)\b/i],['Cat food',/^(freya|lucky pets)\b(?!.*(dog|puppy))/i]];
+const catOf=n=>(FOOD.find(([,r])=>r.test(n))||CATS.find(([,r])=>r.test(n)))[0];
 
 const hid=s=>{let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))|0;return 'p'+(h>>>0).toString(36)};
 let updated='';
