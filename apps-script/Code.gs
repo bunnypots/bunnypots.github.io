@@ -682,10 +682,40 @@ function addrLines_(c, name) {
 /** Orders that failed before. They are tried again only with the "Retry unsaved orders" button. */
 var RETRY_STATUS = /^(Needs fixing|QuickBooks error|Check first|Make invoice)/i;
 
-/** When an order was made, from its number (BP-yymmddhhmm in UTC). Three days ago when it has no such number. */
+/** When an order was made, from its number (BP-yymmddhhmmss in UTC; no seconds before 24 Dec 2026). Three days ago when it has no such number. */
 function orderTime_(orderNo) {
-  var m = String(orderNo || '').match(/^BP-(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)/);
-  return m ? new Date(Date.UTC(2000 + Number(m[1]), m[2] - 1, Number(m[3]), Number(m[4]), Number(m[5]))) : new Date(Date.now() - 3 * 864e5);
+  var m = String(orderNo || '').match(/^BP-(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)?/);
+  return m ? new Date(Date.UTC(2000 + Number(m[1]), m[2] - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] || 0))) : new Date(Date.now() - 3 * 864e5);
+}
+
+/** The invoice number when this order was already saved for the same customer, or ''. The same customer means the
+ *  same Messenger ID, or the same name when an ID is missing. Two customers may have the same order number.
+ *  The same order sent again within 5 minutes under a new number also counts (checking out twice by mistake).
+ *  rows: the Orders rows (columns A to H), psids: their Messenger IDs, i: this order. */
+function savedBefore_(order, rows, psids, i) {
+  var who = function (n) { return norm_(n) || String(n).trim(); };
+  var name = who(rows[i][0]), props = qboProps_(), no = order.orderNo;
+  var same = function (k) { return psids[i] && psids[k] ? psids[i] === psids[k] : who(rows[k][0]) === name; };
+  var body = function (t) { return String(t).replace(/BP-\d+/, '').replace(/\s+/g, ' ').trim(); };
+  if (no) {
+    var key = props.getProperty('DONE_' + no + '_' + (psids[i] || name));
+    if (key) return key;
+  }
+  var others = [];
+  for (var k = 0; k < rows.length; k++) {
+    if (k === i || !/^Saved/.test(String(rows[k][6]))) continue;
+    var o = parseOrder_(rows[k][1]);
+    if (no && o.orderNo === no) { if (same(k)) return String(rows[k][4] || 'Saved'); others.push(k); }
+    else if (no && o.orderNo && same(k) && body(rows[k][1]) === body(rows[i][1]) && Math.abs(orderTime_(o.orderNo) - orderTime_(no)) <= 5 * 60000) return String(rows[k][4] || 'Saved');
+  }
+  var old = no && props.getProperty('DONE_' + no);                    // orders saved before customers were checked
+  return old && !others.length ? old : '';
+}
+
+/** Remembers that this customer's order is saved. */
+function markSaved_(orderNo, name, psid, docNumber) {
+  if (!orderNo) return;
+  qboProps_().setProperty('DONE_' + orderNo + '_' + (psid || norm_(name) || String(name).trim()), docNumber);
 }
 
 /** Before a failed order is tried again: looks for an invoice already in QuickBooks for it.
@@ -733,12 +763,14 @@ function saveOrdersToQuickBooks(retry) {
   var links = readLinks_();
   var props = qboProps_(), now = new Date();
   var saved = 0, fix = 0;
-  orders.getRange(2, 1, last - 1, ORDER_COLS.length).getValues().forEach(function (r, i) {
+  var rows = orders.getRange(2, 1, last - 1, ORDER_COLS.length).getValues();
+  rows.forEach(function (r, i) {
     var rowNo = i + 2, name = String(r[0]).trim(), text = String(r[1]), status = String(r[6]);
     if (!name || !text || (status.trim() && !(retry === true && RETRY_STATUS.test(status)))) return;
     var order = parseOrder_(text);
-    if (order.orderNo && props.getProperty('DONE_' + order.orderNo)) {
-      orders.getRange(rowNo, 3, 1, 6).setValues([[order.orderNo, '', props.getProperty('DONE_' + order.orderNo), '', 'Saved (duplicate message ignored)', '']]);
+    var before = savedBefore_(order, rows, psids, i);
+    if (before) {
+      orders.getRange(rowNo, 3, 1, 6).setValues([[order.orderNo, '', before, '', 'Saved (duplicate message ignored)', '']]);
       return;
     }
     var problems = [];
@@ -788,7 +820,8 @@ function saveOrdersToQuickBooks(retry) {
       if (status.trim()) {
         var found = findInvoice_(order, name, cust.Id, total, lines);
         if (found.saved) {
-          if (order.orderNo) props.setProperty('DONE_' + order.orderNo, found.saved.DocNumber);
+          markSaved_(order.orderNo, name, psid, found.saved.DocNumber);
+          r[4] = found.saved.DocNumber; r[6] = 'Saved in QuickBooks';
           orders.getRange(rowNo, 3, 1, 6).setValues([[order.orderNo, found.saved.CustomerRef.name, found.saved.DocNumber, Number(found.saved.TotalAmt), 'Saved in QuickBooks', 'Invoice was already in QuickBooks.']]);
           saved++;
           return;
@@ -818,7 +851,8 @@ function saveOrdersToQuickBooks(retry) {
       var term = qboTermId_();
       if (term) inv.SalesTermRef = { value: term };
       var res = qboCall_('post', 'invoice', inv).Invoice;
-      if (order.orderNo) props.setProperty('DONE_' + order.orderNo, res.DocNumber);
+      markSaved_(order.orderNo, name, psid, res.DocNumber);
+      r[4] = res.DocNumber; r[6] = 'Saved in QuickBooks';          // so the same order lower in the list is seen as a duplicate
       if (psid) {
         if (match.status === 'match') {
           saveLink_(psid, name, cust.Id, cust.DisplayName, match.linked ? null : 'Matched by name');
