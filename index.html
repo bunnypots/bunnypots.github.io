@@ -259,7 +259,7 @@ function drawSchedule(){
   $('sched').innerHTML=(poster?`<a href="${POSTER.src}" target="_blank" rel="noopener"><img src="${POSTER.src}" alt="Holiday schedule poster. Tap to enlarge." width="84" height="105"></a>`:'')
    +`<div><h2>${closedOn(now)?"We're closed today":hol.length?'Holiday schedule':'Shop schedule'}</h2>`
    +(hol.length?`<p><b>Closed:</b> ${hol.join(' and ')}, and every Sunday.</p>`:'<p><b>Closed every Sunday.</b></p>')
-   +(closedOn(now)?`<p>You can still order. We'll deliver on <b>${longDay(n)}, at 9:00 AM</b>.</p>`
+   +(closedOn(now)?`<p><b>We will resume on ${longDay(n)}.</b></p><p>You can still order now. We'll deliver on that day at 9:00&nbsp;AM.</p>`
      :'<p>You can still order on closed days. We\'ll deliver on <b>Monday at 9:00 AM</b>.</p>')+'</div>';
   $('sched').hidden=false;
 }
@@ -498,8 +498,8 @@ $('form').addEventListener('submit',async e=>{
   if(w){
     const del=how==='Delivery',when=`${longDay(w)}, ${waitTime(how)}`;
     $('hm-h').textContent=closedOn(manila())?"We're closed today":"We're closed tomorrow";
-    $('hm-hrs').textContent=when;
-    $('hm-msg').innerHTML=del?'We will deliver your order on this date. Outside Terraverde, delivery is by Lalamove once we tell you your order is ready.':'You can pick up your order from this date and time, once we tell you it is ready.';
+    $('hm-hrs').innerHTML=`We will resume on<br>${longDay(w)}`;
+    $('hm-msg').innerHTML=del?`Your order will be delivered on <b>${longDay(w)}, at 9:00&nbsp;AM</b>. Outside Terraverde, delivery is by Lalamove once we tell you your order is ready.`:`You can pick up your order from <b>${longDay(w)}, at 8:30&nbsp;AM</b>, once we tell you it is ready.`;
     $('hm-acktext').textContent=`I understand that my order will be ${del?'delivered on':'ready for pick-up from'} ${when}.`;
     $('hm-ack').dataset.note=`${del?'Delivery':'Pick-up'} on ${dayText(w,{weekday:'long',month:'short',day:'numeric',year:'numeric'})}, ${waitTime(how)} (customer agreed)`;
   }
