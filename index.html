@@ -413,7 +413,7 @@ function renderCart(){
 function orderText(){
   const {t}=totals();const how=document.querySelector('input[name=how]:checked').value;
   const pay=document.querySelector('input[name=pay]:checked').value;
-  const no='BP-'+new Date().toISOString().slice(2,16).replace(/\D/g,'');
+  const no='BP-'+new Date().toISOString().slice(2,19).replace(/\D/g,'');
   const ls=Object.keys(cart).map(k=>{const p=items.find(x=>x.name===k);return `• ${cart[k]} x ${k} @ ${peso(p.price)} = ${peso(lineAmt(p,cart[k]))}`});
   const nt=$('nt').value.trim();
   return [`NEW ORDER ${no} – Bunnypot's Pet Shop`,'','Selected items:',...ls,'',`Subtotal: ${peso(t)}`,
