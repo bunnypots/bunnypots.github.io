@@ -9,14 +9,14 @@ var DASH = 'Dashboard', DASH_PICK = 'Sack to open', DASH_AUTO = 'Open sacks auto
 /* Buttons: [name, what it does, function that returns the result]. */
 function dashButtons_() {
   return [
-    ['Update stock and customers', 'Loads the newest stock and customer list from the QuickBooks emails, then updates the shop.\n\nNormally runs by itself every 10 minutes.', function () {
+    ['Update stock and customers', 'Loads the newest stock and customer list from QuickBooks to the shop. Runs by itself every 10 minutes.', function () {
       return dashLocked_(function () { var r = checkMail(); return 'Stock: ' + r.stock + ' | Customers: ' + r.customers; });
     }],
-    ['Sync photos', 'Sends new or changed product photos from QuickBooks to the shop.\n\nTakes about 30 seconds, then 1-2 minutes to show on the shop. Normally runs by itself every day around 6 AM.', function () {
+    ['Sync photos', 'Sends new QuickBooks product photos to the shop. Ready in about 2 minutes. Runs by itself daily at 6 AM.', function () {
       var r = syncPhotos();
       return r === 'busy' ? 'Busy. Please try again in a minute.' : r;
     }],
-    ['Retry unsaved orders', 'Tries again to save orders marked "Needs fixing" or "QuickBooks error" as invoices.\n\nIf you already made the invoice by hand, change its Status in the Orders tab to "Saved" first, or it will be invoiced twice.', function () {
+    ['Retry unsaved orders', 'Saves failed orders as invoices again. If you already made one by hand, type "Saved" in its Status first to avoid a double invoice.', function () {
       return dashLocked_(function () {
         if (!qboConnected_()) return 'QuickBooks is not connected.';
         var before = dashUnsaved_();
@@ -27,11 +27,11 @@ function dashButtons_() {
         return (before - left) + ' order(s) saved' + (left ? ', ' + left + ' still need fixing. See the Orders tab.' : '.');
       });
     }],
-    ['Check sacks', 'Updates the Sacks tab and, if automatic opening is on, opens a sack for each per-kilo item that is down to 1 kg or less.\n\nNormally runs by itself every 30 minutes.', function () {
+    ['Check sacks', 'Updates the Sacks tab. If automatic opening is on, also opens sacks for items at 1 kg or less. Runs by itself every 30 minutes.', function () {
       var r = sacksCheck();
       return r === 'busy' ? 'Busy. Please try again in a minute.' : r;
     }],
-    ['Check QuickBooks connection', 'Checks if QuickBooks is connected and working.\n\nIf not, a link will appear here. Click it and approve to connect again.', function (out) {
+    ['Check QuickBooks connection', 'Checks if QuickBooks is connected. If not, a link appears beside it. Click the link to connect again.', function (out) {
       try {
         qboGet_('companyinfo/' + qboProps_().getProperty('QBO_REALM'));
         setting_('QuickBooks connection', 'Connected (checked ' + nowText_() + ')');
@@ -41,10 +41,10 @@ function dashButtons_() {
         return null;
       }
     }],
-    ['Mark Ready orders as imported', 'Only for days when QuickBooks was not connected and orders were imported using the Import tab.\n\nPress after the import is done. Ready orders become Imported and the Import tab is cleared.', function () {
+    ['Mark Ready orders as imported', 'Rarely needed. Press only after importing the Import tab into QuickBooks by hand. It clears the Import tab.', function () {
       return dashLocked_(function () { markImported(); return setting_('Last message'); });
     }],
-    ['Open 1 sack', 'Opens one sack right away: takes 1 sack off the stock in QuickBooks and adds its kilos to the per-kilo item.\n\nChoose the sack in the box below first.', function () {
+    ['Open 1 sack', 'Choose a sack in the box below first. Takes 1 sack off QuickBooks stock and adds its kilos to the per-kilo item.', function () {
       return dashOpenSack_();
     }]
   ];
@@ -130,20 +130,19 @@ function dashboardSetup() {
     sh.getRange(row, 4).setFontColor('#444444').setWrap(true);
     line(row);
   };
-  var free = [];
 
   r = 4; head(r++, 'Buttons', 'Press', 'Result');
-  dashButtons_().forEach(function (b) { button(r, b[0], b[1], btn); free.push(sh.getRange(r++, 3)); });
+  dashButtons_().forEach(function (b) { button(r++, b[0], b[1], btn); });
   var pickNote = 'Choose the sack here, then press "Open 1 sack".';
   sh.getRange(r, 2).setValue(DASH_PICK).setHorizontalAlignment('right').setFontColor('#666666').setNote(pickNote);
   sh.getRange(r, 4).setBackground(cream).setNote(pickNote).setDataValidation(SpreadsheetApp.newDataValidation()
     .requireValueInRange(ss.getSheetByName(SACK_TAB).getRange('B' + SACK_FIRST + ':B'), true).setAllowInvalid(false).build());
-  line(r); free.push(sh.getRange(r++, 4));
+  line(r++);
 
   r++; head(r++, 'On / off', 'On', '');
   var on = ss.getSheetByName(SACK_TAB).getRange('B1').getValue() === true;
-  button(r, DASH_AUTO, 'Ticked = on. When a per-kilo item is down to 1 kg or less, one sack is opened in QuickBooks. Checked every 30 minutes.\n\nUntick to stop.', '#cfe8cf');
-  sh.getRange(r, 3).setValue(on); sh.getRange(r, 4).setValue(on ? 'On' : 'Off'); free.push(sh.getRange(r++, 3));
+  button(r, DASH_AUTO, 'Ticked = on. Opens a sack in QuickBooks when a per-kilo item is down to 1 kg or less. Untick to stop.', '#cfe8cf');
+  sh.getRange(r, 3).setValue(on); sh.getRange(r, 4).setValue(on ? 'On' : 'Off'); r++;
 
   r++; head(r++, 'Status', '', '');
   var set = function (label) { return '=IFERROR(VLOOKUP("' + label + '",Settings!A:B,2,FALSE),"")'; }, first = r;
@@ -161,8 +160,6 @@ function dashboardSetup() {
   });
   sh.setConditionalFormatRules([SpreadsheetApp.newConditionalFormatRule().whenNumberGreaterThan(0).setBackground('#ffd9cc').setBold(true).setRanges([sh.getRange(first, 4, 2, 1)]).build()]);
 
-  sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).forEach(function (p) { p.remove(); });
-  sh.protect().setDescription('Dashboard layout').setWarningOnly(true).setUnprotectedRanges(free);   // a warning only, so the layout is not changed by mistake
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'onDashEdit') ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('onDashEdit').forSpreadsheet(SHEET_ID).onEdit().create();
   return 'Dashboard ready';
