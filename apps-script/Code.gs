@@ -69,6 +69,19 @@ function setup() {
 function onSheetEdit(e) {
   if (!e || !e.range) return;
   var sh = e.range.getSheet(), name = sh.getName();
+  // "Sync photos now" is handled before the lock below, because syncPhotos takes that same lock itself.
+  if (name === 'Settings' && e.range.getColumn() === 2 && sh.getRange(e.range.getRow(), 1).getValue() === 'Sync photos now') {
+    if (e.range.getValue() !== true) return;
+    try {
+      setting_('Last message', 'Photo sync: running, please wait');
+      if (syncPhotos() === 'busy') setting_('Last message', 'Photo sync: busy, please try again in a minute');
+    } catch (err) {
+      setting_('Last message', 'Photo sync error: ' + (err.message || err));
+    } finally {
+      e.range.setValue(false);
+    }
+    return;
+  }
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) return;
   try {
@@ -267,7 +280,7 @@ function buildFeed_() {
   var items = [];
   vals.forEach(function (r) {
     var name = String(r[1]), type = String(r[2]), price = Number(r[4]), qty = Number(r[5]);
-    if (!name || !(price > 0) || Math.floor(qty) < 1) return;
+    if (!name || !(price > 0) || !(qty >= 0.5)) return;   // the shop page sells per-kilo items by 0.5 kg
     if (type && !/inventory/i.test(type)) return;
     if (EXCLUDED_ITEMS.some(function (x) { return x.test(name); })) return;
     items.push([name, price, qty]);
@@ -287,7 +300,7 @@ function parseOrder_(text) {
   if (m) order.orderNo = m[1];
   t.split('\n').forEach(function (raw) {
     var ln = raw.trim();
-    var it = ln.match(/^[•\-\*·]\s*(\d+)\s*[x×]\s*(.+?)\s*@\s*₱?\s*([\d,]+(?:\.\d+)?)/i);
+    var it = ln.match(/^[•\-\*·]\s*(\d+(?:\.\d+)?)\s*[x×]\s*(.+?)\s*@\s*₱?\s*([\d,]+(?:\.\d+)?)/i);
     if (it) { order.items.push({ qty: Number(it[1]), name: it[2].trim(), price: num_(it[3]) }); return; }
     var kv = ln.match(/^(Subtotal|Mode of payment|Pick-up or delivery|Notes)\s*:\s*(.*)$/i);
     if (!kv) return;
@@ -298,6 +311,18 @@ function parseOrder_(text) {
     else if (key === 'notes') order.notes = /^none$/i.test(val) ? '' : val;
   });
   return order;
+}
+
+/** Line total. Half-kilo quantities are rounded up to the next whole peso, the same as on the shop page. */
+function lineAmount_(qty, price) {
+  var a = Math.round(qty * price * 100) / 100;
+  return qty % 1 ? Math.ceil(a) : a;
+}
+
+/** Rate for the invoice line. QuickBooks needs quantity x rate = amount, so a rounded line gets a matching rate. */
+function lineRate_(qty, price) {
+  var a = lineAmount_(qty, price);
+  return a === Math.round(qty * price * 100) / 100 ? price : Math.round(a / qty * 1e7) / 1e7;
 }
 
 function peso_(n) {
@@ -354,9 +379,9 @@ function buildImportRows_(ctx) {
   var lines = order.items.map(function (oi) {
     var p = ctx.productsByNorm[norm_(oi.name)];
     if (!p) { problems.push('Item not found in Products: "' + oi.name + '"'); return null; }
-    var amount = Math.round(oi.qty * oi.price * 100) / 100;
+    var amount = lineAmount_(oi.qty, oi.price);
     total += amount;
-    return { full: p.full, desc: p.desc || p.name, qty: oi.qty, rate: oi.price, amount: amount };
+    return { full: p.full, desc: p.desc || p.name, qty: oi.qty, rate: lineRate_(oi.qty, oi.price), amount: amount };
   }).filter(Boolean);
   total = Math.round(total * 100) / 100;
   var issue = '', customer;
@@ -666,10 +691,10 @@ function saveOrdersToQuickBooks() {
       if (!p) { problems.push('Item not found in Products: "' + oi.name + '"'); return; }
       var it = qboItem_(p.full, p.name);
       if (!it) { problems.push('Item not found in QuickBooks: "' + p.full + '"'); return; }
-      var amount = Math.round(oi.qty * oi.price * 100) / 100;
+      var amount = lineAmount_(oi.qty, oi.price);
       total += amount;
       lines.push({ DetailType: 'SalesItemLineDetail', Amount: amount, Description: p.desc || p.name,
-                   SalesItemLineDetail: { ItemRef: { value: it.Id }, Qty: oi.qty, UnitPrice: oi.price } });
+                   SalesItemLineDetail: { ItemRef: { value: it.Id }, Qty: oi.qty, UnitPrice: lineRate_(oi.qty, oi.price) } });
     });
     total = Math.round(total * 100) / 100;
     var psid = psids[i], link = psid ? links[psid] : null, linkedCust = null, nameNote = '';
