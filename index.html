@@ -136,6 +136,12 @@ footer{max-width:1240px;margin:0 auto;padding:0 max(5vw,16px) 100px;font-size:13
 .hm button{height:48px;border-radius:14px;font-size:16px;font-weight:800;border:2px solid var(--pink)}
 .hm .ok{background:var(--pink);color:#fff}
 .hm .back{background:#fff;color:var(--pinkd)}
+.sched{display:flex;gap:14px;align-items:center;border:2px solid var(--pink);background:var(--tint);border-radius:16px;padding:12px 14px;margin:0 0 14px;font-size:15px;line-height:1.45}
+.sched a{flex:none}.sched img{width:84px;height:auto;display:block;border-radius:8px}
+.sched h2{font-size:19px;margin:0 0 4px}.sched p{margin:2px 0 0}
+.hm .ack{display:flex;gap:10px;align-items:flex-start;text-align:left;font-size:15px;font-weight:700;line-height:1.4;background:var(--tint);border:2px solid var(--pink);border-radius:12px;padding:10px 12px;margin-top:12px;cursor:pointer}
+.hm .ack input{flex:none;width:22px;height:22px;margin:0;accent-color:var(--pink)}
+.hm .ok:disabled{opacity:.45;cursor:not-allowed}
 </style>
 </head>
 <body>
@@ -150,6 +156,7 @@ footer{max-width:1240px;margin:0 auto;padding:0 max(5vw,16px) 100px;font-size:13
   </div>
 </header>
 <main>
+  <section class="sched" id="sched" aria-label="Shop schedule" hidden></section>
   <ol class="steps" id="steps" aria-label="How to order">
     <li data-s="1"><b>1</b><span class="lg">Add items to your order</span><span class="sm">Add items</span></li>
     <li data-s="2"><b>2</b><span class="lg">Choose payment &amp; pick-up or delivery</span><span class="sm">Details</span></li>
@@ -218,11 +225,44 @@ footer{max-width:1240px;margin:0 auto;padding:0 max(5vw,16px) 100px;font-size:13
     <h3 id="hm-h">Delivery hours</h3>
     <div class="hrs" id="hm-hrs"></div>
     <p id="hm-msg"></p>
+    <label class="ack" id="hm-ackbox" hidden><input type="checkbox" id="hm-ack"><span id="hm-acktext"></span></label>
     <div class="btns"><button type="button" class="ok" id="hm-ok">OK, send my order</button><button type="button" class="back" id="hm-back">Go back</button></div>
   </div>
 </div>
 <script>
 {
+/* ---------- Closed days. The shop is closed every Sunday and on the dates below (first day, last day). Add new holidays here. */
+const CLOSED=[['2026-12-25','2026-12-27'],['2027-01-01','2027-01-03']];
+const POSTER={src:'holiday-schedule.jpg',until:'2027-01-03'};
+const DAY=864e5;
+const manila=()=>new Date(Date.now()+8*36e5);              /* read with getUTC...: Philippine time on any phone */
+const ymd=d=>d.toISOString().slice(0,10);
+const closedOn=d=>d.getUTCDay()===0||CLOSED.some(([a,b])=>ymd(d)>=a&&ymd(d)<=b);
+const dayText=(d,o)=>d.toLocaleDateString('en-US',{timeZone:'UTC',...o});
+const longDay=d=>dayText(d,{weekday:'long',month:'long',day:'numeric'});
+/* The next open day, when an order placed now has to wait past a closed day. Otherwise null (normal hours apply). */
+function waitUntil(how){
+  const now=manila(),mins=now.getUTCHours()*60+now.getUTCMinutes(),last=how==='Delivery'?19*60:21*60+30;
+  let d=new Date(+now+DAY);
+  if(!closedOn(now)&&(mins<last||!closedOn(d)))return null;
+  while(closedOn(d))d=new Date(+d+DAY);
+  return d;
+}
+const waitTime=how=>how==='Delivery'?'9:00 AM':'8:30 AM';
+let agreed='';
+function drawSchedule(){
+  const now=manila(),t=ymd(now),D=s=>new Date(s+'T00:00:00Z');
+  const hol=CLOSED.filter(([,b])=>b>=t).map(([a,b])=>{const o={month:'long',day:'numeric'};
+    return dayText(D(a),o)+(a===b?'':'–'+(a.slice(0,7)===b.slice(0,7)?D(b).getUTCDate():dayText(D(b),o)))+', '+b.slice(0,4)});
+  let n=new Date(+now+DAY);while(closedOn(n))n=new Date(+n+DAY);
+  const poster=t<=POSTER.until;
+  $('sched').innerHTML=(poster?`<a href="${POSTER.src}" target="_blank" rel="noopener"><img src="${POSTER.src}" alt="Holiday schedule poster. Tap to enlarge." width="84" height="105"></a>`:'')
+   +`<div><h2>${closedOn(now)?"We're closed today":hol.length?'Holiday schedule':'Shop schedule'}</h2>`
+   +(hol.length?`<p><b>Closed:</b> ${hol.join(' and ')}, and every Sunday.</p>`:'<p><b>Closed every Sunday.</b></p>')
+   +(closedOn(now)?`<p>You can still order. We'll deliver on <b>${longDay(n)}, at 9:00 AM</b>.</p>`
+     :'<p>You can still order on closed days. We\'ll deliver on <b>Monday at 9:00 AM</b>.</p>')+'</div>';
+  $('sched').hidden=false;
+}
 const MESSENGER='https://m.me/108090013970685';
 const CATS=[
  ['Treats',/treat|stick(?! flavor)|dentastix|schmackos|jerhigh|zert|yaho|biscuit|knot |snack|sausage|faenbei|chew|cookie|sleeky|petsup|catnip|entree|charcos|dental effects/i],
@@ -319,10 +359,11 @@ function reconcile(){
   save();return ch;
 }
 function showChanges(ch){$('warn').hidden=!ch.length;$('warn').innerHTML=ch.length?'<strong>Stock changed since you added these:</strong><br>'+ch.map(esc).join('<br>'):''}
+try{drawSchedule()}catch(e){}
 Promise.all([load(),getPhotos()]).then(()=>{drawChips();showChanges(reconcile());render();renderCart()})
  .catch(()=>{$('count').textContent='Sorry, the product list could not load. Please refresh the page.'});
 /* pick up newer stock every 5 minutes while the page is open */
-setInterval(()=>{load().then(()=>{const ch=reconcile();if(ch.length)showChanges(ch);render();renderCart()}).catch(()=>{})},300000);
+setInterval(()=>{try{drawSchedule()}catch(e){}load().then(()=>{const ch=reconcile();if(ch.length)showChanges(ch);render();renderCart()}).catch(()=>{})},300000);
 
 function list(){
   const q=$('q').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -375,7 +416,7 @@ function orderText(){
   const nt=$('nt').value.trim();
   return [`NEW ORDER ${no} – Bunnypot's Pet Shop`,'','Selected items:',...ls,'',`Subtotal: ${peso(t)}`,
    how==='Delivery'?'Shipping: Free within Terraverde; other areas via Lalamove':'',
-   '',`Mode of payment: ${payLine()}`,`Pick-up or delivery: ${how}`,`Notes: ${nt||'None'}`].filter((x,i,a)=>x!==''||a[i-1]!=='').join('\n').trim();
+   '',`Mode of payment: ${payLine()}`,`Pick-up or delivery: ${how}`,`Notes: ${[agreed,nt].filter(Boolean).join(' | ')||'None'}`].filter((x,i,a)=>x!==''||a[i-1]!=='').join('\n').trim();
 }
 function openSlip(o){$('slip').classList.toggle('open',o);$('slip').setAttribute('aria-hidden',!o);$('shade').hidden=!o;if(o)$('close').focus()}
 
@@ -421,7 +462,7 @@ function stepState(){
 function nextSteps(){
   const pay=document.querySelector('input[name=pay]:checked').value,how=document.querySelector('input[name=how]:checked').value;
   $('nx-pay').textContent={'GCash':' and our GCash details','Maya':' and our Maya details','Credit Card':' and our card payment instructions','Bank Transfer':' and our bank transfer details'}[pay]||'';
-  $('nx-del').innerHTML=how==='Delivery'
+  $('nx-del').innerHTML=agreed?`<span><b>${esc(agreed.replace(' (customer agreed)',''))}.</b> ${how==='Delivery'?'Free within Terraverde Residences. For other areas, book a Lalamove once we tell you your order is ready.':'Come by once we confirm your order is ready.'}</span>`:how==='Delivery'
     ?'<span><b>Delivery:</b> free within Terraverde Residences. For other areas, book a Lalamove once we tell you your order is ready, and pay the rider on arrival.</span>'
     :'<span><b>Pick-up:</b> come by once we confirm your order is ready'+(pay==='Cash'?' and pay in cash at the store':'')+'.</span>';
 }
@@ -451,11 +492,25 @@ $('form').addEventListener('submit',async e=>{
     $('hm-hrs').innerHTML='8:30 AM – 9:30 PM';
     $('hm-msg').innerHTML='You can pick up your order within these hours, once we tell you it is ready.';
   }
-  $('hm').classList.add('show');$('hm-ok').focus();
+  /* Closed day: the customer must agree to the next open day before the order can be sent */
+  const w=waitUntil(how);
+  $('hm-ack').checked=false;$('hm-ackbox').hidden=!w;$('hm-ok').disabled=!!w;agreed='';
+  if(w){
+    const del=how==='Delivery',when=`${longDay(w)}, ${waitTime(how)}`;
+    $('hm-h').textContent=closedOn(manila())?"We're closed today":"We're closed tomorrow";
+    $('hm-hrs').textContent=when;
+    $('hm-msg').innerHTML=del?'We will deliver your order on this date. Outside Terraverde, delivery is by Lalamove once we tell you your order is ready.':'You can pick up your order from this date and time, once we tell you it is ready.';
+    $('hm-acktext').textContent=`I understand that my order will be ${del?'delivered on':'ready for pick-up from'} ${when}.`;
+    $('hm-ack').dataset.note=`${del?'Delivery':'Pick-up'} on ${dayText(w,{weekday:'long',month:'short',day:'numeric',year:'numeric'})}, ${waitTime(how)} (customer agreed)`;
+  }
+  $('hm').classList.add('show');(w?$('hm-ack'):$('hm-ok')).focus();
 });
 $('hm-back').addEventListener('click',()=>{$('hm').classList.remove('show')});
 $('hm').addEventListener('click',e=>{if(e.target.id==='hm')$('hm').classList.remove('show')});
+$('hm-ack').addEventListener('change',()=>{$('hm-ok').disabled=!$('hm-ack').checked});
 $('hm-ok').addEventListener('click',async()=>{
+  const wait=!$('hm-ackbox').hidden;if(wait&&!$('hm-ack').checked)return;
+  agreed=wait?$('hm-ack').dataset.note:'';
   $('hm').classList.remove('show');
   const text=orderText();$('otext').value=text;
   /* Order handed to Messenger: forget the basket so the next visit starts fresh */
