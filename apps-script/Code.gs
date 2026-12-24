@@ -315,17 +315,22 @@ function parseOrder_(text) {
   return order;
 }
 
-/** Invoice date: today, or the next open day when the shop is closed today. */
-function invoiceDay_(now) {
-  var d = now;
-  for (var i = 0; i < 60; i++) {
-    var ymd = Utilities.formatDate(d, TZ, 'yyyy-MM-dd');
-    var closed = Utilities.formatDate(d, TZ, 'u') === '7' ||
-      CLOSED_DATES.some(function (r) { return ymd >= r[0] && ymd <= r[1]; });
-    if (!closed) return d;
-    d = new Date(d.getTime() + 24 * 60 * 60 * 1000);
-  }
-  return now;
+/** True when the shop is closed that day: every Sunday and the dates in CLOSED_DATES. */
+function closedOn_(d) {
+  var ymd = Utilities.formatDate(d, TZ, 'yyyy-MM-dd');
+  return Utilities.formatDate(d, TZ, 'u') === '7' ||
+    CLOSED_DATES.some(function (r) { return ymd >= r[0] && ymd <= r[1]; });
+}
+
+/** Invoice date for an order received now. Normally today. The next open day when the shop is closed today,
+ *  or when it is closed tomorrow and today is over: deliveries from 7:00 PM, everything from 9:30 PM.
+ *  These times match waitUntil() in the shop page (index.html). */
+function invoiceDay_(now, how) {
+  var day = 24 * 60 * 60 * 1000, d = new Date(now.getTime() + day);
+  var last = how === 'Delivery' ? '19:00' : '21:30';
+  if (!closedOn_(now) && (Utilities.formatDate(now, TZ, 'HH:mm') < last || !closedOn_(d))) return now;
+  for (var i = 0; i < 60 && closedOn_(d); i++) d = new Date(d.getTime() + day);
+  return d;
 }
 
 /** Line total. Half-kilo quantities are rounded up to the next whole peso, the same as on the shop page. */
@@ -423,9 +428,7 @@ function prepareInvoices() {
   var orders = ss.getSheetByName('Orders');
   var last = orders.getLastRow();
   if (last < 2) return;
-  var now = invoiceDay_(new Date());
-  var prefix = Utilities.formatDate(now, TZ, 'yyyyMMdd');
-  var dateText = Utilities.formatDate(now, TZ, 'MM/dd/yyyy');
+  var now = new Date();
   var lastNo = String(setting_('Last invoice no. used today') || '');
 
   var products = {};
@@ -446,6 +449,8 @@ function prepareInvoices() {
     var name = String(r[0]).trim(), text = String(r[1]), status = String(r[6]);
     if (!name || !text || /^(Ready|Imported)/.test(status)) return;
     var order = parseOrder_(text);
+    var invDay = invoiceDay_(now, order.how);
+    var prefix = Utilities.formatDate(invDay, TZ, 'yyyyMMdd'), dateText = Utilities.formatDate(invDay, TZ, 'MM/dd/yyyy');
     var docNumber = nextDocNumber_(prefix, lastNo);
     var built = buildImportRows_({ messengerName: name, order: order, match: matchCustomer_(name, customers),
                                    productsByNorm: products, docNumber: docNumber, dateText: dateText });
@@ -687,8 +692,7 @@ function saveOrdersToQuickBooks() {
   var customers = cv.getLastRow() > 1 ? cv.getRange(2, 1, cv.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]); }).filter(String) : [];
   var psids = orders.getRange(2, 9, last - 1, 1).getValues().map(function (r) { return String(r[0] || '').trim(); });
   var links = readLinks_();
-  var props = qboProps_(), now = invoiceDay_(new Date());
-  var dateIso = Utilities.formatDate(now, TZ, 'yyyy-MM-dd'), prefix = Utilities.formatDate(now, TZ, 'yyyyMMdd');
+  var props = qboProps_(), now = new Date();
   var saved = 0, fix = 0;
   orders.getRange(2, 1, last - 1, ORDER_COLS.length).getValues().forEach(function (r, i) {
     var rowNo = i + 2, name = String(r[0]).trim(), text = String(r[1]), status = String(r[6]);
@@ -742,6 +746,8 @@ function saveOrdersToQuickBooks() {
       return;
     }
     try {
+      var invDay = invoiceDay_(now, order.how);
+      var dateIso = Utilities.formatDate(invDay, TZ, 'yyyy-MM-dd'), prefix = Utilities.formatDate(invDay, TZ, 'yyyyMMdd');
       var docNumber = qboNextDocNumber_(dateIso, prefix);
       var bill = addrLines_(match.status === 'match' ? cust : null, match.status === 'match' ? (cust.FullyQualifiedName || cust.DisplayName) : REVIEW_CUSTOMER);
       bill = bill.slice(0, 4).concat([paymentLine_(order.payment, total)]);
