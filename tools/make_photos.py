@@ -101,7 +101,12 @@ def tile(im):
 
 stamp_file = os.path.join(OUT, ".version")
 rebuild = not os.path.exists(stamp_file) or open(stamp_file).read().strip() != VERSION
-photos, keep = {}, {".version"}
+# What each tile was made from, so a photo replaced under the same name is made again
+import hashlib
+sums_file = os.path.join(OUT, ".sources.json")
+try: old_sums = json.load(open(sums_file, encoding="utf-8"))
+except Exception: old_sums = {}
+photos, keep, sums = {}, {".version", ".sources.json"}, {}
 for f in sorted(os.listdir(SRC)):
     base, ext = os.path.splitext(f)
     src = os.path.join(SRC, f)
@@ -109,16 +114,18 @@ for f in sorted(os.listdir(SRC)):
         continue
     out = base + ".jpg"; dst = os.path.join(OUT, out)
     keep.add(out)
-    if rebuild or not os.path.exists(dst) or os.path.getmtime(dst) < os.path.getmtime(src):
+    sums[f] = hashlib.sha1(open(src, "rb").read()).hexdigest()
+    if rebuild or not os.path.exists(dst) or old_sums.get(f) != sums[f]:
         try:
             tile(load(src)).save(dst, "JPEG", quality=82, optimize=True, progressive=True)
         except Exception as e:
-            print("Skipped", f, "-", e); keep.discard(out); continue
+            print("Skipped", f, "-", e); keep.discard(out); sums.pop(f); continue
     photos[key(base)] = out
 
 for f in os.listdir(OUT):
     if f not in keep:
         os.remove(os.path.join(OUT, f))
 open(stamp_file, "w").write(VERSION)
+json.dump(sums, open(sums_file, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
 json.dump({"photos": photos}, open(os.path.join(SRC, "index.json"), "w"), indent=1, ensure_ascii=False)
 print(len(photos), "photos ready")
