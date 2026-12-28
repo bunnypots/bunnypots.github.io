@@ -345,7 +345,7 @@ function lineAmount_(qty, price) {
 /** Discount for an order, in pesos. lines: [{ name, qty, amount }]. Returns { off, why, base }.
  *  By total: 10 for every full 1,000. By quantity: raw food 5 kg up 5 per kg, 10 kg up 10 per kg; 10 per 10 kg of the
  *  same dry food; 5 per 5 cans from 10 cans; cat litter 10 for 2 and 10 more for each one after; 20 for 2 or more
- *  NexGard/Heartgard; 25 per 25 stick treats. The higher of the two is given, never both.
+ *  NexGard/Heartgard; 25 per 25 pcs Sausage Treats 15g. The higher of the two is given, never both.
  *  Whole bags, diaper and pad packs and fees are not counted. The shop page (index.html) has the same function: change both. */
 function orderDiscount_(lines) {
   var base = 0, meat = 0, cans = 0, litter = 0, tabs = 0, sticks = 0, off = [], add = function (n, why) { if (n > 0) off.push([n, why]); };
@@ -357,14 +357,14 @@ function orderDiscount_(lines) {
     else if (/\bin can\b/i.test(n)) cans += l.qty;
     else if (/cat litter|litter sand/i.test(n) && /\d ?L\b/.test(n)) litter += l.qty;
     else if (/^(nexgard (tablet|spectra)|heartgard)\b/i.test(n)) tabs += l.qty;
-    else if (/^(stick-o treats|star stick|sausage treats 15g)\b/i.test(n) && !/\bbig\b/i.test(n)) sticks += l.qty;
+    else if (/^sausage treats 15g\b/i.test(n)) sticks += l.qty;
     else if (/^integra 3000$/i.test(n) || (kg && !/litter|dextrovet|thunderbird/i.test(n))) add(Math.floor(l.qty / 10) * 10, n.replace(/ 1kg$/i, '') + ' ' + l.qty + ' kg');
   });
   if (meat >= 5) add(Math.floor(meat) * (meat >= 10 ? 10 : 5), 'Raw food ' + meat + ' kg');
   if (cans >= 10) add(Math.floor(cans / 5) * 5, cans + ' cans');
   if (litter >= 2) add((litter - 1) * 10, litter + ' cat litter');
   if (tabs >= 2) add(20, tabs + ' NexGard or Heartgard');
-  if (sticks >= 25) add(Math.floor(sticks / 25) * 25, sticks + ' stick treats');
+  if (sticks >= 25) add(Math.floor(sticks / 25) * 25, sticks + ' sausage treats');
   var byQty = off.reduce(function (s, x) { return s + x[0]; }, 0), byTotal = Math.floor(base / 1000) * 10;
   return byTotal > byQty ? { off: byTotal, why: 'Order discount', base: base }
                          : { off: byQty, why: off.map(function (x) { return x[1]; }).join(', '), base: base };
@@ -1329,7 +1329,9 @@ function doPost(e) {
   try { body = JSON.parse(e.postData.contents); } catch (err) { return out({ ok: false, error: 'bad json' }); }
   if (!body.key || body.key !== qboProps_().getProperty('RELAY_KEY')) return out({ ok: false, error: 'bad key' });
   var name = String(body.name || '').trim(), text = String(body.text || '');
-  if (!/NEW ORDER/i.test(text)) return out({ ok: true, skipped: 'not an order' });
+  var psid = String(body.psid || '');
+  if (body.staff) { arStaff_(psid); return out({ ok: true, staff: true }); }          // staff replied in Business Suite
+  if (!/NEW ORDER/i.test(text)) return out({ ok: true, typed: arTyped_(name, text, psid) });
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
@@ -1337,10 +1339,13 @@ function doPost(e) {
       if (qboProps_().getProperty('MID_' + body.mid)) return out({ ok: true, skipped: 'duplicate' });
       qboProps_().setProperty('MID_' + body.mid, '1');
     }
+    var pre = arBeforeSave_(text);                                                    // stock check (only when Auto-reply is ticked)
     var ord = ss_().getSheetByName('Orders');
-    ord.appendRow([name || '(unknown Messenger name)', text, '', '', '', '', '', '', String(body.psid || '')]);
+    ord.appendRow([name || '(unknown Messenger name)', text, '', '', '', '', pre && pre.hold ? AR_HOLD : '', pre ? pre.note : '', psid]);
+    var rowNo = ord.getLastRow();
     if (ord.getRange(1, 9).getValue() !== 'Messenger ID') ord.getRange(1, 9).setValue('Messenger ID').setFontWeight('bold');
     var n = qboConnected_() ? saveOrdersToQuickBooks() : (prepareInvoices(), 0);
+    arAfterSave_(name, psid, text, rowNo, pre);
     return out({ ok: true, saved: n });
   } finally { lock.releaseLock(); }
 }
