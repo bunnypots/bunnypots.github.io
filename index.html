@@ -84,6 +84,9 @@ main{max-width:1240px;margin:0 auto;padding:18px max(5vw,16px) 120px}
 .line .s{grid-column:2;grid-row:1;font-weight:800;white-space:nowrap;text-align:right}
 .line .ctl{display:flex;gap:10px;align-items:center}
 .rm{border:0;background:none;color:var(--pinkd);font-weight:700;text-decoration:underline;padding:8px 4px}
+.sumrow{display:flex;justify-content:space-between;gap:12px;padding:10px 0 0;font-weight:700}.sumrow+.sumrow{padding-top:4px}.sumrow[hidden]{display:none}.sumrow.off{color:light-dark(#1f7a3d,#7fd69a)}.sumrow small{font-weight:600}
+.nextoff{background:light-dark(#fff3d6,#3a2f14);border-radius:10px;padding:8px 12px;font-weight:700;font-size:14px;margin:4px 0 8px}
+.deals{font-size:14px;margin:4px 0 8px}.deals summary{cursor:pointer;font-weight:700;padding:6px 0}.deals ul{margin:4px 0;padding-left:20px}.deals li{margin:3px 0}.deals p{margin:6px 0}
 .total{display:flex;justify-content:space-between;font-family:Fredoka,sans-serif;font-size:24px;font-weight:600;padding:14px 0 4px}
 .note{font-size:13px;color:var(--soft);margin:0 0 14px}
 form label{display:block;font-weight:700;font-size:14px;margin:12px 0 4px}
@@ -179,8 +182,20 @@ footer{max-width:1240px;margin:0 auto;padding:0 max(5vw,16px) 100px;font-size:13
     <ol class="steps" id="steps2" aria-label="Order progress"><li data-s="1" ><b>1</b>Items</li><li data-s="2" ><b>2</b>Details</li><li data-s="3" ><b>3</b>Send</li></ol>
     <div class="warn" id="warn" hidden role="status"></div>
     <div id="lines"></div>
-    <div class="total"><span>Subtotal</span><span id="sum">₱0</span></div>
-    <p class="note">Subtotal excludes any Lalamove shipping fee for deliveries outside Terraverde Residences.</p>
+    <div class="sumrow" id="subrow" hidden><span>Subtotal</span><span id="sub"></span></div>
+    <div class="sumrow off" id="offrow" hidden><span>Discount <small id="offwhy"></small></span><span id="off"></span></div>
+    <div class="total"><span>Total</span><span id="sum">₱0</span></div>
+    <div class="nextoff" id="nextoff" hidden></div>
+    <details class="deals"><summary>How to get a discount</summary><ul>
+      <li><b>Order total:</b> ₱10 off for every ₱1,000</li>
+      <li><b>Raw food, any mix:</b> ₱5 off per kg from 5 kg, ₱10 off per kg from 10 kg</li>
+      <li><b>Dry food per kilo:</b> ₱10 off for every 10 kg of the same item</li>
+      <li><b>Canned food, any mix:</b> ₱10 off for 10 cans, plus ₱5 for every 5 more</li>
+      <li><b>Cat litter:</b> ₱10 off for 2, ₱20 off for 3, and ₱10 more for each one after</li>
+      <li><b>NexGard or Heartgard tablets:</b> ₱20 off for 2 or more</li>
+      <li><b>Stick-o, Star Stick or Sausage Treats 15g:</b> ₱25 off for every 25 pcs</li>
+    </ul><p>Discounts are added automatically. If both the order total and the quantity qualify, you get the higher one. Whole bags and diaper or pad packs are already discounted, so they are not counted.</p></details>
+    <p class="note">Total excludes any Lalamove shipping fee for deliveries outside Terraverde Residences.</p>
     <form id="form" novalidate autocomplete="off">
       <label>Mode of payment</label>
       <div class="pay" id="pay">
@@ -401,22 +416,53 @@ function change(id,d){
   if(n)cart[p.name]=n;else delete cart[p.name];
   save();refreshCard(p);$('done').classList.remove('show');renderCart();
 }
-function totals(){let c=0,t=0;for(const k in cart){const p=items.find(x=>x.name===k);if(p){c+=p.kilo?1:cart[k];t+=lineAmt(p,cart[k])}}return{c,t}}
+/* Discounts (peso amounts). By total: P10 for every full P1,000. By quantity: raw food 5 kg up P5 per kg, 10 kg up P10 per kg;
+   P10 per 10 kg of the same dry food; P5 per 5 cans from 10 cans; cat litter P10 for 2 and P10 more for each one after;
+   P20 for 2 or more NexGard/Heartgard; P25 per 25 stick treats. The higher of the two is given, never both.
+   Whole bags, diaper and pad packs and fees are not counted. The same function is in the order script (Code.gs): change both. */
+function orderDiscount(lines) {
+  var base = 0, meat = 0, cans = 0, litter = 0, tabs = 0, sticks = 0, off = [], add = function (n, why) { if (n > 0) off.push([n, why]); };
+  lines.forEach(function (l) {
+    var n = l.name.trim().replace(/\s+/g, ' '), kg = n.match(/(?:^|[^\d.\-])(\d+(?:\.\d+)?) ?kg$/i);
+    if (/ - Pack of \d+$/i.test(n) || /delivery fee|convenience fee|shipping/i.test(n) || (kg && Number(kg[1]) > 1)) return;   // packs, fees and whole bags
+    base += l.amount;
+    if (/^(raw meats|sawdust)\b/i.test(n)) meat += l.qty * Number((n.match(/(\d+(?:\.\d+)?) ?kg/i) || [0, 1])[1]);
+    else if (/\bin can\b/i.test(n)) cans += l.qty;
+    else if (/cat litter|litter sand/i.test(n) && /\d ?L\b/.test(n)) litter += l.qty;
+    else if (/^(nexgard (tablet|spectra)|heartgard)\b/i.test(n)) tabs += l.qty;
+    else if (/^(stick-o treats|star stick|sausage treats 15g)\b/i.test(n) && !/\bbig\b/i.test(n)) sticks += l.qty;
+    else if (/^integra 3000$/i.test(n) || (kg && !/litter|dextrovet|thunderbird/i.test(n))) add(Math.floor(l.qty / 10) * 10, n.replace(/ 1kg$/i, '') + ' ' + l.qty + ' kg');
+  });
+  if (meat >= 5) add(Math.floor(meat) * (meat >= 10 ? 10 : 5), 'Raw food ' + meat + ' kg');
+  if (cans >= 10) add(Math.floor(cans / 5) * 5, cans + ' cans');
+  if (litter >= 2) add((litter - 1) * 10, litter + ' cat litter');
+  if (tabs >= 2) add(20, tabs + ' NexGard or Heartgard');
+  if (sticks >= 25) add(Math.floor(sticks / 25) * 25, sticks + ' stick treats');
+  var byQty = off.reduce(function (s, x) { return s + x[0]; }, 0), byTotal = Math.floor(base / 1000) * 10;
+  return byTotal > byQty ? { off: byTotal, why: 'Order discount', base: base }
+                         : { off: byQty, why: off.map(function (x) { return x[1]; }).join(', '), base: base };
+}
+/* c: item count, g: subtotal, d: discount, t: total to pay */
+function totals(){let c=0,g=0;const ls=[];for(const k in cart){const p=items.find(x=>x.name===k);if(p){const a=lineAmt(p,cart[k]);c+=p.kilo?1:cart[k];g+=a;ls.push({name:k,qty:cart[k],amount:a})}}
+  const d=orderDiscount(ls);return{c,g,d,t:Math.round((g-d.off)*100)/100}}
+/* Reminder when the order is P300 or less away from the next order discount */
+function nextOff(d){const more=1000-d.base%1000,off=(Math.floor(d.base/1000)+1)*10;return d.base>0&&more<=300&&off>d.off?`Add ${peso(Math.ceil(more))} more to get ${peso(off)} off.`:''}
 function renderCart(){
-  const {c,t}=totals();try{payUI();stepState()}catch(e){}
-  $('cartbtn').hidden=!c;$('cartcount').textContent=c;$('carttotal').textContent=peso(t);$('sum').textContent=peso(t);
+  const {c,g,d,t}=totals();try{payUI();stepState()}catch(e){}
+  $('cartbtn').hidden=!c;$('cartcount').textContent=c;$('carttotal').textContent=peso(t);$('sub').textContent=peso(g);$('off').textContent='−'+peso(d.off);$('offwhy').textContent=d.why&&d.why!=='Order discount'?`(${d.why})`:'';
+  $('subrow').hidden=$('offrow').hidden=!d.off;$('sum').textContent=peso(t);const nx=nextOff(d);$('nextoff').hidden=!nx;$('nextoff').textContent=nx;
   const ks=Object.keys(cart);
   $('lines').innerHTML=ks.length?ks.map(k=>{const p=items.find(x=>x.name===k);return `<div class="line"><span class="n">${esc(k)}<br><small>${peso(p.price)} ${p.kilo?'per kilo':'each'}</small></span><span class="s">${peso(lineAmt(p,cart[k]))}</span>
     <span class="ctl">${control(p)}<button class="rm" data-rm="${p.id}">Remove</button></span></div>`}).join('')
     :'<p class="empty">Your order is empty. Add a few things your pet will love.</p>';
 }
 function orderText(){
-  const {t}=totals();const how=document.querySelector('input[name=how]:checked').value;
+  const {g,d,t}=totals();const how=document.querySelector('input[name=how]:checked').value;
   const pay=document.querySelector('input[name=pay]:checked').value;
   const no='BP-'+new Date().toISOString().slice(2,19).replace(/\D/g,'');
   const ls=Object.keys(cart).map(k=>{const p=items.find(x=>x.name===k);return `• ${cart[k]} x ${k} @ ${peso(p.price)} = ${peso(lineAmt(p,cart[k]))}`});
   const nt=$('nt').value.trim();
-  return [`NEW ORDER ${no} – Bunnypot's Pet Shop`,'','Selected items:',...ls,'',`Subtotal: ${peso(t)}`,
+  return [`NEW ORDER ${no} – Bunnypot's Pet Shop`,'','Selected items:',...ls,'',`Subtotal: ${peso(g)}`,...(d.off?[`Discount: -${peso(d.off)} (${d.why})`,`Total: ${peso(t)}`]:[]),
    how==='Delivery'?'Shipping: Free within Terraverde; other areas via Lalamove':'',
    '',`Mode of payment: ${payLine()}`,`Pick-up or delivery: ${how}`,`Notes: ${[agreed,nt].filter(Boolean).join(' | ')||'None'}`].filter((x,i,a)=>x!==''||a[i-1]!=='').join('\n').trim();
 }
@@ -475,7 +521,7 @@ $('form').addEventListener('submit',async e=>{
   else if(!document.querySelector('input[name=pay]:checked'))msg='Please choose a mode of payment.';
   else if(document.querySelector('input[name=pay]:checked').value==='Cash'&&!cashSel())msg='For cash, please choose Exact amount or enter the amount you\'ll pay with.';
   else if(!document.querySelector('input[name=how]:checked'))msg='Please choose Delivery or Pick-up.';
-  else if(document.querySelector('input[name=pay]:checked').value==='Cash'&&cashSel()==='amount'&&!(parseFloat($('ca').value)>=totals().t))msg='Please enter the cash amount you\'ll pay with (at least the subtotal).';
+  else if(document.querySelector('input[name=pay]:checked').value==='Cash'&&cashSel()==='amount'&&!(parseFloat($('ca').value)>=totals().t))msg='Please enter the cash amount you\'ll pay with (at least the total).';
   $('err').textContent=msg;if(msg)return;
   const go=$('go');go.disabled=true;go.textContent='Checking stock…';$('done').classList.remove('show');
   try{await load()}catch(err){}
@@ -483,7 +529,7 @@ $('form').addEventListener('submit',async e=>{
   const ch=reconcile();render();renderCart();showChanges(ch);
   if(ch.length){$('err').textContent='Please review the changes above, then tap the button again.';$('warn').scrollIntoView({block:'nearest'});return}
   if(!Object.keys(cart).length){$('err').textContent='Add at least one product first.';return}
-  if(document.querySelector('input[name=pay]:checked').value==='Cash'&&cashSel()==='amount'&&!(parseFloat($('ca').value)>=totals().t)){$('err').textContent='Your subtotal changed. Please check the cash amount you\'ll pay with.';payUI();return}
+  if(document.querySelector('input[name=pay]:checked').value==='Cash'&&cashSel()==='amount'&&!(parseFloat($('ca').value)>=totals().t)){$('err').textContent='Your total changed. Please check the cash amount you\'ll pay with.';payUI();return}
   const how=document.querySelector('input[name=how]:checked').value;
   if(how==='Delivery'){
     $('hm-h').textContent='Delivery service (inside Terraverde)';
