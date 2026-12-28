@@ -346,7 +346,7 @@ function lineAmount_(qty, price) {
  *  By total: 10 for every full 1,000. By quantity: raw food 5 kg up 5 per kg, 10 kg up 10 per kg; 10 per 10 kg of the
  *  same dry food; 5 per 5 cans from 10 cans; cat litter 10 for 2 and 10 more for each one after; 20 for 2 or more
  *  NexGard/Heartgard; 25 per 25 pcs Sausage Treats 15g; 24 per 12 pouches
- *  of the same brand (Whiskas, Sheba, Cuties Catz, Freya; not B1T1). The higher of the two is given, never both.
+ *  of the same brand (Whiskas, Sheba, Cuties Catz, Freya, Pedigree; not B1T1 or Pedigree Adult Chicken in Gravy). The higher of the two is given, never both.
  *  Whole bags, diaper and pad packs and fees are not counted. The shop page (index.html) has the same function: change both. */
 function orderDiscount_(lines) {
   var base = 0, meat = 0, cans = 0, litter = 0, tabs = 0, sticks = 0, pouch = {}, off = [], add = function (n, why) { if (n > 0) off.push([n, why]); };
@@ -359,8 +359,8 @@ function orderDiscount_(lines) {
     else if (/cat litter|litter sand/i.test(n) && /\d ?L\b/.test(n)) litter += l.qty;
     else if (/^(nexgard (tablet|spectra)|heartgard)\b/i.test(n)) tabs += l.qty;
     else if (/^sausage treats 15g\b/i.test(n)) sticks += l.qty;
-    else if (/^(whiskas|sheba|cuties catz|freya)\b.*( in pouch | cat food 80g)/i.test(n) && !/B1T1/i.test(n)) {               // boxes of 12, same brand
-      var brand = n.match(/^(whiskas|sheba|cuties catz|freya)/i)[0]; pouch[brand] = (pouch[brand] || 0) + l.qty;
+    else if (/^(whiskas|sheba|cuties catz|freya|pedigree)\b.*( in pouch | cat food 80g)/i.test(n) && !/B1T1|adult 130g - chicken in gravy/i.test(n)) {               // boxes of 12, same brand
+      var brand = n.match(/^(whiskas|sheba|cuties catz|freya|pedigree)/i)[0]; pouch[brand] = (pouch[brand] || 0) + l.qty;
     }
     else if (/^integra 3000$/i.test(n) || (kg && !/litter|dextrovet|thunderbird/i.test(n))) add(Math.floor(l.qty / 10) * 10, n.replace(/ 1kg$/i, '') + ' ' + l.qty + ' kg');
   });
