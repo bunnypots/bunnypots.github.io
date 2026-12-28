@@ -20,6 +20,7 @@ var STOCK_SUBJECT = 'BP-STOCK-FEED';
 var CUSTOMER_SUBJECT = 'BP-CUSTOMER-LIST';
 var REVIEW_CUSTOMER = 'Online Order - For Review';
 var TERMS = 'Due on receipt';
+var DISCOUNT_ACCOUNT = '94';                                       // QuickBooks account "Sales Discounts"
 var NOTE_PICKUP = 'Please pay upon pick-up.';
 var NOTE_DELIVERY = 'Please pay once delivery is completed.';
 // Closed every Sunday and on these dates (first day, last day). Keep the same as CLOSED in the shop page (index.html).
@@ -297,13 +298,15 @@ function buildFeed_() {
 
 function parseOrder_(text) {
   var t = String(text || '').replace(/\r/g, '');
-  var order = { orderNo: '', items: [], subtotal: null, payment: '', how: '', notes: '' };
+  var order = { orderNo: '', items: [], subtotal: null, discount: 0, payment: '', how: '', notes: '' };
   var m = t.match(/NEW ORDER\s+(BP-\d+)/i);
   if (m) order.orderNo = m[1];
   t.split('\n').forEach(function (raw) {
     var ln = raw.trim();
     var it = ln.match(/^[•\-\*·]\s*(\d+(?:\.\d+)?)\s*[x×]\s*(.+?)\s*@\s*₱?\s*([\d,]+(?:\.\d+)?)/i);
     if (it) { order.items.push({ qty: Number(it[1]), name: it[2].trim(), price: num_(it[3]) }); return; }
+    var off = ln.match(/^Discount\s*:\s*-?\s*₱?\s*([\d,]+(?:\.\d+)?)/i);
+    if (off) { order.discount = num_(off[1]); return; }
     var kv = ln.match(/^(Subtotal|Mode of payment|Pick-up or delivery|Notes)\s*:\s*(.*)$/i);
     if (!kv) return;
     var key = kv[1].toLowerCase(), val = kv[2].trim();
@@ -337,6 +340,34 @@ function invoiceDay_(now, how) {
 function lineAmount_(qty, price) {
   var a = Math.round(qty * price * 100) / 100;
   return qty % 1 ? Math.ceil(a) : a;
+}
+
+/** Discount for an order, in pesos. lines: [{ name, qty, amount }]. Returns { off, why, base }.
+ *  By total: 10 for every full 1,000. By quantity: raw food 5 kg up 5 per kg, 10 kg up 10 per kg; 10 per 10 kg of the
+ *  same dry food; 5 per 5 cans from 10 cans; cat litter 10 for 2 and 10 more for each one after; 20 for 2 or more
+ *  NexGard/Heartgard; 25 per 25 stick treats. The higher of the two is given, never both.
+ *  Whole bags, diaper and pad packs and fees are not counted. The shop page (index.html) has the same function: change both. */
+function orderDiscount_(lines) {
+  var base = 0, meat = 0, cans = 0, litter = 0, tabs = 0, sticks = 0, off = [], add = function (n, why) { if (n > 0) off.push([n, why]); };
+  lines.forEach(function (l) {
+    var n = l.name.trim().replace(/\s+/g, ' '), kg = n.match(/(?:^|[^\d.\-])(\d+(?:\.\d+)?) ?kg$/i);
+    if (/ - Pack of \d+$/i.test(n) || /delivery fee|convenience fee|shipping/i.test(n) || (kg && Number(kg[1]) > 1)) return;   // packs, fees and whole bags
+    base += l.amount;
+    if (/^(raw meats|sawdust)\b/i.test(n)) meat += l.qty * Number((n.match(/(\d+(?:\.\d+)?) ?kg/i) || [0, 1])[1]);
+    else if (/\bin can\b/i.test(n)) cans += l.qty;
+    else if (/cat litter|litter sand/i.test(n) && /\d ?L\b/.test(n)) litter += l.qty;
+    else if (/^(nexgard (tablet|spectra)|heartgard)\b/i.test(n)) tabs += l.qty;
+    else if (/^(stick-o treats|star stick|sausage treats 15g)\b/i.test(n) && !/\bbig\b/i.test(n)) sticks += l.qty;
+    else if (/^integra 3000$/i.test(n) || (kg && !/litter|dextrovet|thunderbird/i.test(n))) add(Math.floor(l.qty / 10) * 10, n.replace(/ 1kg$/i, '') + ' ' + l.qty + ' kg');
+  });
+  if (meat >= 5) add(Math.floor(meat) * (meat >= 10 ? 10 : 5), 'Raw food ' + meat + ' kg');
+  if (cans >= 10) add(Math.floor(cans / 5) * 5, cans + ' cans');
+  if (litter >= 2) add((litter - 1) * 10, litter + ' cat litter');
+  if (tabs >= 2) add(20, tabs + ' NexGard or Heartgard');
+  if (sticks >= 25) add(Math.floor(sticks / 25) * 25, sticks + ' stick treats');
+  var byQty = off.reduce(function (s, x) { return s + x[0]; }, 0), byTotal = Math.floor(base / 1000) * 10;
+  return byTotal > byQty ? { off: byTotal, why: 'Order discount', base: base }
+                         : { off: byQty, why: off.map(function (x) { return x[1]; }).join(', '), base: base };
 }
 
 /** Rate for the invoice line. QuickBooks needs quantity x rate = amount, so a rounded line gets a matching rate. */
@@ -401,9 +432,10 @@ function buildImportRows_(ctx) {
     if (!p) { problems.push('Item not found in Products: "' + oi.name + '"'); return null; }
     var amount = lineAmount_(oi.qty, oi.price);
     total += amount;
-    return { full: p.full, desc: p.desc || p.name, qty: oi.qty, rate: lineRate_(oi.qty, oi.price), amount: amount };
+    return { full: p.full, desc: p.desc || p.name, qty: oi.qty, rate: lineRate_(oi.qty, oi.price), amount: amount, name: p.name };
   }).filter(Boolean);
-  total = Math.round(total * 100) / 100;
+  var disc = orderDiscount_(lines);
+  total = Math.round((total - disc.off) * 100) / 100;
   var issue = '', customer;
   if (ctx.match.status === 'match') customer = ctx.match.customer;
   else {
@@ -412,6 +444,7 @@ function buildImportRows_(ctx) {
       ? 'Duplicate name: "' + ctx.messengerName + '" matches ' + ctx.match.candidates.length + ' customers (' + ctx.match.candidates.join(', ') + '). Please select the correct customer.'
       : 'No Match on record: Messenger name "' + ctx.messengerName + '" not found in Customer list. Please verify the customer and update the invoice.';
   }
+  if (disc.off) issue = [issue, 'Discount ' + peso_(disc.off) + ' (' + disc.why + '): add it to the invoice by hand.'].filter(String).join(' ');
   var memo = [paymentLine_(order.payment, total),
               order.how === 'Delivery' ? NOTE_DELIVERY : NOTE_PICKUP,
               'Online order ' + (order.orderNo || '(no order no.)') + ' | ' + (order.how || 'Pick-up or delivery not stated') + ' | Notes: ' + (order.notes || 'None')]
@@ -775,7 +808,7 @@ function saveOrdersToQuickBooks(retry) {
     }
     var problems = [];
     if (!order.items.length) problems.push('No items found in the order message.');
-    var lines = [], total = 0;
+    var lines = [], total = 0, sold = [];
     order.items.forEach(function (oi) {
       var p = products[norm_(oi.name)];
       if (!p) { problems.push('Item not found in Products: "' + oi.name + '"'); return; }
@@ -783,10 +816,14 @@ function saveOrdersToQuickBooks(retry) {
       if (!it) { problems.push('Item not found in QuickBooks: "' + p.full + '"'); return; }
       var amount = lineAmount_(oi.qty, oi.price);
       total += amount;
+      sold.push({ name: p.name, qty: oi.qty, amount: amount });
       lines.push({ DetailType: 'SalesItemLineDetail', Amount: amount, Description: p.desc || p.name,
                    SalesItemLineDetail: { ItemRef: { value: it.Id }, Qty: oi.qty, UnitPrice: lineRate_(oi.qty, oi.price) } });
     });
-    total = Math.round(total * 100) / 100;
+    var disc = orderDiscount_(sold), discNote = '';
+    total = Math.round((total - disc.off) * 100) / 100;
+    if (disc.off) lines.push({ DetailType: 'DiscountLineDetail', Amount: disc.off, DiscountLineDetail: { PercentBased: false, DiscountAccountRef: { value: DISCOUNT_ACCOUNT } } });
+    if (order.discount && order.discount !== disc.off) discNote = 'Discount in the message was ' + peso_(order.discount) + '; the invoice has ' + peso_(disc.off) + '. Please check.';
     var psid = psids[i], link = psid ? links[psid] : null, linkedCust = null, nameNote = '';
     if (link && link.id) {
       try { linkedCust = qboGet_('customer/' + link.id).Customer; } catch (e) { linkedCust = null; }
@@ -846,7 +883,7 @@ function saveOrdersToQuickBooks(retry) {
         Line: lines, BillAddr: billAddr,
         CustomerMemo: { value: order.how === 'Delivery' ? NOTE_DELIVERY : NOTE_PICKUP },
         PrivateNote: ['Online order ' + (order.orderNo || '(no order no.)'), order.how || 'Pick-up or delivery not stated',
-                      'Notes: ' + (order.notes || 'None'), 'Messenger name: ' + name].concat(nameNote ? [nameNote] : []).concat(issue ? [issue] : []).join(' | ').slice(0, 4000)
+                      'Notes: ' + (order.notes || 'None'), 'Messenger name: ' + name].concat(disc.off ? ['Discount: ' + disc.why] : []).concat(nameNote ? [nameNote] : []).concat(issue ? [issue] : []).join(' | ').slice(0, 4000)
       };
       var term = qboTermId_();
       if (term) inv.SalesTermRef = { value: term };
@@ -861,7 +898,7 @@ function saveOrdersToQuickBooks(retry) {
           props.setProperty('PEND_' + res.Id, JSON.stringify({ psid: psid, name: name, doc: res.DocNumber }));
         }
       }
-      orders.getRange(rowNo, 3, 1, 6).setValues([[order.orderNo, custName, res.DocNumber, Number(res.TotalAmt), 'Saved in QuickBooks', [nameNote, issue].filter(String).join('\n')]]);
+      orders.getRange(rowNo, 3, 1, 6).setValues([[order.orderNo, custName, res.DocNumber, Number(res.TotalAmt), 'Saved in QuickBooks', [nameNote, discNote, issue].filter(String).join('\n')]]);
       saved++;
       try { queuePrint_(res.Id, res.DocNumber, custName); } catch (pe) { /* printing must never block saving */ }
     } catch (err) {
