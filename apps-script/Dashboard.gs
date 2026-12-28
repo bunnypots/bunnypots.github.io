@@ -9,8 +9,13 @@ var DASH = 'Dashboard', DASH_PICK = 'Sack to open', DASH_AUTO = 'Open sacks auto
 /* Buttons: [name, what it does, function that returns the result]. */
 function dashButtons_() {
   return [
-    ['Update stock and customers', 'Loads the newest stock and customer list from QuickBooks to the shop. Runs by itself every 10 minutes.', function () {
-      return dashLocked_(function () { var r = checkMail(); return 'Stock: ' + r.stock + ' | Customers: ' + r.customers; });
+    ['Update stock and customers', 'Gets the prices and stock straight from QuickBooks and puts them on the shop right away. Press after changing a price. Customers come from the daily QuickBooks email.', function () {
+      return dashLocked_(function () {
+        if (!qboConnected_()) return 'QuickBooks is not connected. Press "Check QuickBooks connection".';
+        var r = checkMail(), s = stockFromQbo_();
+        return 'Shop updated: ' + s.prices.length + ' price(s) and ' + s.qty + ' stock count(s) changed, ' + s.added + ' new item(s).' +
+          (s.prices.length ? ' Prices: ' + s.prices.slice(0, 10).join('; ') + (s.prices.length > 10 ? '; and more' : '') + '.' : '') + ' Customers: ' + r.customers + '.';
+      });
     }],
     ['Sync photos', 'Sends new QuickBooks product photos to the shop. Ready in about 2 minutes. Runs by itself daily at 6 AM.', function () {
       var r = syncPhotos();
@@ -27,7 +32,7 @@ function dashButtons_() {
         return (before - left) + ' order(s) saved' + (left ? ', ' + left + ' need attention. See the Orders tab.' : '.');
       });
     }],
-    ['Check sacks', 'Updates the Sacks tab. If automatic opening is on, also opens sacks for items at 1 kg or less. Runs by itself every 30 minutes.', function () {
+    ['Check sacks', 'Updates the Sacks tab. If automatic opening is on, also opens sacks for items at 5 kg or less (1 kg or less for sacks of 5 kg and below). Runs by itself every 30 minutes.', function () {
       var r = sacksCheck();
       return r === 'busy' ? 'Busy. Please try again in a minute.' : r;
     }],
@@ -48,6 +53,38 @@ function dashButtons_() {
       return dashOpenSack_();
     }]
   ];
+}
+
+/** Reads all active items from QuickBooks and updates prices and stock in the Products tab (the shop reads that tab).
+ *  New items are added; items made inactive or renamed get 0 stock. If anything looks wrong, nothing is written. */
+function stockFromQbo_() {
+  var all = [], start = 1, page;
+  do {
+    page = qboQuery_('select * from Item where Active = true startposition ' + start + ' maxresults 1000').Item || [];
+    all = all.concat(page); start += 1000;
+  } while (page.length === 1000);
+  if (all.length < 300) throw new Error('QuickBooks returned only ' + all.length + ' items. Nothing was changed.');
+  var sh = ss_().getSheetByName('Products'), rows = sh.getRange(2, 1, Math.max(sh.getLastRow() - 1, 1), 6).getValues();
+  var key = function (x) { return String(x).trim().replace(/\s+/g, ' ').toLowerCase(); }, by = {}, seen = {}, prices = [], qty = 0, gone = 0;
+  all.forEach(function (i) { by[key(i.FullyQualifiedName)] = i; });
+  rows.forEach(function (r) {
+    if (!r[0]) return;
+    var i = by[key(r[0])];
+    if (!i) { gone++; if (/inventory/i.test(r[2]) && Number(r[5])) { r[5] = 0; qty++; } return; }
+    seen[i.Id] = true;
+    var p = Number(i.UnitPrice) || 0, q = i.Type === 'Inventory' ? Number(i.QtyOnHand) || 0 : r[5];
+    if (Number(r[4]) !== p) { prices.push(r[1] + ' ' + r[4] + ' to ' + p); r[4] = p; }
+    if (Number(r[5]) !== Number(q)) { r[5] = q; qty++; }
+  });
+  if (gone > 50) throw new Error(gone + ' products did not match QuickBooks. Nothing was changed.');
+  var add = all.filter(function (i) { return i.Type === 'Inventory' && !seen[i.Id]; }).map(function (i) {
+    return [i.FullyQualifiedName, i.Name, 'Inventory', i.Description || '', Number(i.UnitPrice) || 0, Number(i.QtyOnHand) || 0];
+  });
+  rows = rows.concat(add);
+  sh.getRange(2, 1, rows.length, 6).setValues(rows);
+  setting_('Stock updated', nowText_());
+  CacheService.getScriptCache().remove('feed');
+  return { prices: prices, qty: qty, added: add.length };
 }
 
 function dashLocked_(fn) {
@@ -78,8 +115,8 @@ function dashOpenSack_() {
     if (!r) return name + ' is not in the Sacks tab.';
     var res = openSack_(r, 'Manual', sackCosts_());
     if (!res) return name + ': no sack on record. Nothing was changed.';
-    sacks.getRange(r.row, 6).setValue(res.kilos + ' kg, ' + res.sacks + ' sack(s) - opened ' + nowText_());
-    return name + ' opened. ' + r.kilo + ' is now ' + res.kilos + ' kg, ' + res.sacks + ' sack(s) left.';
+    sacks.getRange(r.row, 6).setValue(res.kilos + (isPack_(r) ? ' pcs, ' : ' kg, ') + res.sacks + (isPack_(r) ? ' pack(s)' : ' sack(s)') + ' - opened ' + nowText_());
+    return name + ' opened. ' + r.kilo + ' is now ' + res.kilos + (isPack_(r) ? ' pcs, ' : ' kg, ') + res.sacks + (isPack_(r) ? ' pack(s)' : ' sack(s)') + ' left.';
   } finally { lock.releaseLock(); }
 }
 
@@ -141,7 +178,7 @@ function dashboardSetup() {
 
   r++; head(r++, 'On / off', 'On', '');
   var on = ss.getSheetByName(SACK_TAB).getRange('B1').getValue() === true;
-  button(r, DASH_AUTO, 'Ticked = on. Opens a sack in QuickBooks when a per-kilo item is down to 1 kg or less. Untick to stop.', '#cfe8cf');
+  button(r, DASH_AUTO, 'Ticked = on. Opens a sack in QuickBooks when a per-kilo item is down to 5 kg or less (1 kg or less for sacks of 5 kg and below). Untick to stop.', '#cfe8cf');
   sh.getRange(r, 3).setValue(on); sh.getRange(r, 4).setValue(on ? 'On' : 'Off'); r++;
 
   r++; head(r++, 'Status', '', '');
@@ -149,7 +186,7 @@ function dashboardSetup() {
   [['Orders to fix', '=COUNTIF(Orders!G2:G,"Needs fixing*")+COUNTIF(Orders!G2:G,"QuickBooks error*")+COUNTIF(Orders!G2:G,"Check first*")+COUNTIF(Orders!G2:G,"Make invoice*")', 'Orders not saved in QuickBooks. Read column H in the Orders tab.'],
    ['Sacks to check', '=COUNTIF(Sacks!F4:F,"*CHECK*")+COUNTIF(Sacks!F4:F,"Error*")', 'Sacks with a problem, such as negative stock. See the Status column in the Sacks tab.'],
    ['Invoices to print', "=COUNTIF('Print queue'!E2:E,\"Waiting\")", 'Invoices still marked Waiting in the Print queue tab.'],
-   ['Stock updated', set('Stock updated'), 'Time of the latest stock email from QuickBooks (4 times a day).'],
+   ['Stock updated', set('Stock updated'), 'Time of the latest stock update: the QuickBooks email (4 times a day) or the Update stock button.'],
    ['Customers updated', set('Customers updated'), 'Time of the latest customer list from QuickBooks (daily, 7 AM).'],
    ['Last sack check', '=Sacks!B2', 'Result of the last sack check (every 30 minutes).'],
    ['Last message', set('Last message'), 'Result of the last order, photo or email update.']
