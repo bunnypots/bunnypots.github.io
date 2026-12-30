@@ -210,8 +210,8 @@ footer{padding:22px max(5vw,16px,calc((100vw - 1240px)/2 + 16px)) 100px;font-siz
       <li><b>Raw food, any mix:</b> ₱5 off per kg from 5 kg, ₱10 off per kg from 10 kg</li>
       <li><b>Dry food per kilo:</b> ₱10 off for every 10 kg of the same item</li>
       <li><b>Canned food, any mix:</b> ₱10 off for 10 cans, plus ₱5 for every 5 more</li>
-      <li><b>Whiskas, Sheba, Cuties Catz, Freya or Top Breed pouches:</b> ₱24 off for every 12 of the same brand, any flavor (not B1T1)</li>
-      <li><b>Pedigree pouches:</b> ₱12 off for every 12, any flavor</li>
+      <li><b>Whiskas, Cuties Catz, Freya or Top Breed pouches:</b> ₱2 off each when you buy 12 or more of the same brand, any flavor (not B1T1)</li>
+      <li><b>Pedigree or Sheba pouches:</b> ₱1 off each when you buy 12 or more of the same brand, any flavor</li>
       <li><b>Cat litter:</b> ₱10 off for 2, ₱20 off for 3, and ₱10 more for each one after</li>
       <li><b>NexGard or Heartgard tablets:</b> ₱20 off for 2 or more</li>
       <li><b>Sausage Treats 15g:</b> ₱25 off for every 25 pcs</li>
@@ -468,8 +468,8 @@ function change(id,d){
 }
 /* Discounts (peso amounts). By total: P10 for every full P1,000. By quantity: raw food 5 kg up P5 per kg, 10 kg up P10 per kg;
    P10 per 10 kg of the same dry food; P5 per 5 cans from 10 cans; cat litter P10 for 2 and P10 more for each one after;
-   P20 for 2 or more NexGard/Heartgard; P25 per 25 pcs Sausage Treats 15g; P24 per 12 pouches
-   of the same brand (Whiskas, Sheba, Cuties Catz, Freya, Top Breed; not B1T1), 12 per 12 Pedigree pouches. The higher of the two is given, never both.
+   P20 for 2 or more NexGard/Heartgard; P25 per 25 pcs Sausage Treats 15g; P2 per pouch from 12 pouches
+   up of the same brand (Whiskas, Cuties Catz, Freya, Top Breed; not B1T1), P1 per pouch for Pedigree or Sheba. The higher of the two is given, never both.
    Whole bags, diaper and pad packs and fees are not counted. The same function is in the order script (Code.gs): change both. */
 function orderDiscount(lines) {
   var base = 0, meat = 0, cans = 0, litter = 0, tabs = 0, sticks = 0, pouch = {}, off = [], add = function (n, why) { if (n > 0) off.push([n, why]); };
@@ -482,7 +482,7 @@ function orderDiscount(lines) {
     else if (/cat litter|litter sand/i.test(n) && /\d ?L\b/.test(n)) litter += l.qty;
     else if (/^(nexgard (tablet|spectra)|heartgard)\b/i.test(n)) tabs += l.qty;
     else if (/^sausage treats 15g\b/i.test(n)) sticks += l.qty;
-    else if (/^(whiskas|sheba|cuties catz|freya|top breed|pedigree)\b.*( in pouch | cat food 80g| 130g - )/i.test(n) && !/B1T1/i.test(n)) {               // boxes of 12, same brand
+    else if (/^(whiskas|sheba|cuties catz|freya|top breed|pedigree)\b.*( in pouch | cat food 80g| 130g - )/i.test(n) && !/B1T1/i.test(n)) {               // 12 or more, same brand
       var brand = n.match(/^(whiskas|sheba|cuties catz|freya|top breed|pedigree)/i)[0]; pouch[brand] = (pouch[brand] || 0) + l.qty;
     }
     else if (/^integra 3000$/i.test(n) || (kg && !/litter|dextrovet|thunderbird/i.test(n))) add(Math.floor(l.qty / 10) * 10, n.replace(/ 1kg$/i, '') + ' ' + l.qty + ' kg');
@@ -492,7 +492,7 @@ function orderDiscount(lines) {
   if (litter >= 2) add((litter - 1) * 10, litter + ' cat litter');
   if (tabs >= 2) add(20, tabs + ' NexGard or Heartgard');
   if (sticks >= 25) add(Math.floor(sticks / 25) * 25, sticks + ' sausage treats');
-  Object.keys(pouch).forEach(function (b) { if (pouch[b] >= 12) add(Math.floor(pouch[b] / 12) * (/pedigree/i.test(b) ? 12 : 24), pouch[b] + ' ' + b + ' pouches'); });
+  Object.keys(pouch).forEach(function (b) { if (pouch[b] >= 12) add(pouch[b] * (/pedigree|sheba/i.test(b) ? 1 : 2), pouch[b] + ' ' + b + ' pouches'); });
   var byQty = off.reduce(function (s, x) { return s + x[0]; }, 0), byTotal = Math.floor(base / 1000) * 10;
   return byTotal > byQty ? { off: byTotal, why: 'Order discount', base: base }
                          : { off: byQty, why: off.map(function (x) { return x[1]; }).join(', '), base: base };
