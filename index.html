@@ -80,6 +80,8 @@ main{max-width:1240px;margin:0 auto;padding:18px max(5vw,16px) 48px}
 .step span{min-width:30px;text-align:center;font-weight:800}
 .step span.kg{min-width:48px;font-size:14px;white-space:nowrap}
 .kilo{font-size:13px;color:var(--soft)}
+.vary{font-size:13px;line-height:1.35;background:#ffdc7d;color:var(--black);border-radius:8px;padding:6px 9px}
+.line .vary{grid-column:1/-1}
 .empty{padding:48px 0;text-align:center;color:var(--soft)}
 [hidden]{display:none!important}
 .more{display:block;margin:20px auto 0;height:44px;padding:0 22px;border-radius:12px;border:2px solid var(--plum);background:transparent;font-weight:800}
@@ -234,7 +236,7 @@ footer{padding:22px max(5vw,16px,calc((100vw - 1240px)/2 + 16px)) 100px;font-siz
       <label>Pick-up or delivery</label>
       <div class="seg"><label><input type="radio" name="how" value="Delivery"> Delivery</label><label><input type="radio" name="how" value="Pick-up"> Pick-up</label></div>
       <div class="info" id="delinfo" hidden><strong>Free delivery within Terraverde Residences.</strong> For other locations, delivery is by Lalamove: you book it and pay the shipping fee to the rider when your order arrives. If you'd like us to book and pay the Lalamove for you, tell us in the notes and the fee will be added to your invoice. We'll use the address on your customer record and confirm it with you on Messenger.</div>
-      <label for="nt">Notes or additional instructions (optional)</label><textarea id="nt" placeholder="Preferred time, landmark, substitutions…"></textarea>
+      <label for="nt">Notes or additional instructions (optional)</label><textarea id="nt" placeholder="Preferred color or flavor, time, landmark…"></textarea>
       <div class="err" id="err" role="alert"></div>
       <button class="go" type="submit" id="go">Check stock &amp; send on Messenger</button>
       <p class="note" style="margin-top:10px">Your name is taken from your Messenger account when you send the order.</p>
@@ -362,6 +364,9 @@ const KILO=new Set(["Smartheart Kitten 1kg","Aozi Kitten 1kg","Powercat Kitten 1
  "Lucky Pets Kitten 1kg","Lucky Pets All Ages 1kg","Beefy Adult 1kg","Hearty Cat Adult 1kg",
  "Chef's Special Puppy 1kg","Nutrichunks Adult Optimum 1kg","Nutrichunks Puppy 1kg","Vitality Valuemeal Puppy 1kg",
  "Whiskas Kitten 1kg"].map(pkey));
+/* Items whose color or flavor depends on what is on hand: a note shows on the product and in the order.
+   Color = harnesses, leashes and collars (not metal chains). Flavor = knots, Star Stick, Stick-o and any name with "Random Flavor". */
+const varies=n=>/random flavou?r|^(knot treats|star stick|stick-o)/i.test(n)?'flavor':/harness|leash|collar/i.test(n)&&!/^chain/i.test(n)?'color':'';
 const stepOf=p=>p.kilo?.5:1;
 /* Line total: half-kilo quantities are rounded up to the next whole peso (the order script does the same) */
 const lineAmt=(p,n)=>{const a=Math.round(n*p.price*100)/100;return n%1?Math.ceil(a):a};
@@ -447,6 +452,7 @@ function render(){
     <div class="cat">${esc(p.cat)}${p.sub?' · '+esc(p.sub):''}</div><h3>${esc(p.name)}</h3>
     ${p.max<=3?`<div class="low">Only ${qtyText(p,p.max)} left</div>`:''}
     ${p.kilo?'<div class="kilo">Per kilo. You can order 0.5 kg.</div>':''}
+    ${varies(p.name)?`<div class="vary"><b>${varies(p.name)==='color'?'Color may differ from the photo.':'Flavor may vary.'}</b> Ask our admin for available ${varies(p.name)}s.</div>`:''}
     <div class="foot"><span class="price">${peso(p.price)}</span><span class="ctl">${control(p)}</span></div></article>`).join('')
     :'<p class="empty">No products match that search. Try another word or category.</p>';
   $('more').hidden=l.length<=limit;
@@ -502,7 +508,7 @@ function renderCart(){
   $('subrow').hidden=$('offrow').hidden=!d.off;$('sum').textContent=peso(t);const nx=nextOff(d);$('nextoff').hidden=!nx;$('nextoff').textContent=nx;
   const ks=Object.keys(cart);
   $('lines').innerHTML=ks.length?ks.map(k=>{const p=items.find(x=>x.name===k);return `<div class="line"><span class="n">${esc(k)}<br><small>${peso(p.price)} ${p.kilo?'per kilo':'each'}</small></span><span class="s">${peso(lineAmt(p,cart[k]))}</span>
-    <span class="ctl">${control(p)}<button class="rm" data-rm="${p.id}">Remove</button></span></div>`}).join('')
+    <span class="ctl">${control(p)}<button class="rm" data-rm="${p.id}">Remove</button></span>${varies(k)?`<div class="vary"><b>${varies(k)==='color'?'Color may differ from the photo.':'Flavor may vary.'}</b> Write your preferred ${varies(k)} in the notes below. Our admin will confirm what's available.</div>`:''}</div>`}).join('')
     :'<p class="empty">Your order is empty. Add a few things your pet will love.</p>';
 }
 function orderText(){
