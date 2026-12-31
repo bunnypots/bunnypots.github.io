@@ -80,6 +80,8 @@ main{max-width:1240px;margin:0 auto;padding:18px max(5vw,16px) 48px}
 .step span{min-width:30px;text-align:center;font-weight:800}
 .step span.kg{min-width:48px;font-size:14px;white-space:nowrap}
 .kilo{font-size:13px;color:var(--soft)}
+.size{font-size:13.5px;line-height:1.4;background:var(--tint);border-radius:8px;padding:6px 9px}.size b{white-space:nowrap}
+.line .size{grid-column:1/-1}
 .vary{font-size:13px;line-height:1.35;background:#ffdc7d;color:var(--black);border-radius:8px;padding:6px 9px}
 .line .vary{grid-column:1/-1}
 .empty{padding:48px 0;text-align:center;color:var(--soft)}
@@ -367,6 +369,14 @@ const KILO=new Set(["Smartheart Kitten 1kg","Aozi Kitten 1kg","Powercat Kitten 1
 /* Items whose color or flavor depends on what is on hand: a note shows on the product and in the order.
    Color = harnesses, leashes and collars (not metal chains). Flavor = knots, Star Stick, Stick-o and any name with "Random Flavor". */
 const varies=n=>/random flavou?r|^(knot treats|star stick|stick-o)/i.test(n)?'flavor':/harness|leash|collar/i.test(n)&&!/^chain/i.test(n)?'color':'';
+/* Diaper and training pad sizes (single pieces and packs). Diapers: [waist, pet weight]. Pads: the size in the product name. */
+const DIAPER={'female diaper':{'mini':['14–28 cm','0.5–1.5 kg'],'xxs':['18–30 cm','1–2 kg'],'extra small':['22–40 cm','2–3 kg'],'small':['26–46 cm','3–5 kg'],
+  'medium':['30–50 cm','5–8 kg'],'large':['34–54 cm','7–10 kg'],'extra large':['38–58 cm','10–15 kg'],'xxl':['40–63 cm','12–25 kg']},
+ 'male wrap':{'extra small':['15–33 cm'],'small':['30–48 cm'],'medium':['45–63 cm'],'large':['63–80 cm']}};
+function sizeOf(n){
+  const s=n.toLowerCase().replace(/\s*-\s*pack of.*$/,'').replace(/\s+/g,' ').trim(),d=s.match(/^(female diaper|male wrap) (.+)$/),z=d&&DIAPER[d[1]][d[2]],t=/^training pads/.test(s)&&s.match(/(\d+)\s*x\s*(\d+)\s*cm/);
+  return z?`<div class="size">Waist: <b>${z[0]}</b>${z[1]?`<br>Weight: <b>${z[1]}</b>`:''}</div>`:t?`<div class="size">Size: <b>${t[1]} × ${t[2]} cm</b></div>`:'';
+}
 const stepOf=p=>p.kilo?.5:1;
 /* Line total: half-kilo quantities are rounded up to the next whole peso (the order script does the same) */
 const lineAmt=(p,n)=>{const a=Math.round(n*p.price*100)/100;return n%1?Math.ceil(a):a};
@@ -451,6 +461,7 @@ function render(){
       :`<div class="thumb"><svg viewBox="0 0 120 110" aria-hidden="true">${ICON[p.icon]}</svg></div>`}
     <div class="cat">${esc(p.cat)}${p.sub?' · '+esc(p.sub):''}</div><h3>${esc(p.name)}</h3>
     ${p.max<=3?`<div class="low">Only ${qtyText(p,p.max)} left</div>`:''}
+    ${sizeOf(p.name)}
     ${p.kilo?'<div class="kilo">Per kilo. You can order 0.5 kg.</div>':''}
     ${varies(p.name)?`<div class="vary"><b>${varies(p.name)==='color'?'Color may differ from the photo.':'Flavor may vary.'}</b> Ask our admin for available ${varies(p.name)}s.</div>`:''}
     <div class="foot"><span class="price">${peso(p.price)}</span><span class="ctl">${control(p)}</span></div></article>`).join('')
@@ -508,7 +519,7 @@ function renderCart(){
   $('subrow').hidden=$('offrow').hidden=!d.off;$('sum').textContent=peso(t);const nx=nextOff(d);$('nextoff').hidden=!nx;$('nextoff').textContent=nx;
   const ks=Object.keys(cart);
   $('lines').innerHTML=ks.length?ks.map(k=>{const p=items.find(x=>x.name===k);return `<div class="line"><span class="n">${esc(k)}<br><small>${peso(p.price)} ${p.kilo?'per kilo':'each'}</small></span><span class="s">${peso(lineAmt(p,cart[k]))}</span>
-    <span class="ctl">${control(p)}<button class="rm" data-rm="${p.id}">Remove</button></span>${varies(k)?`<div class="vary"><b>${varies(k)==='color'?'Color may differ from the photo.':'Flavor may vary.'}</b> Write your preferred ${varies(k)} in the notes below. Our admin will confirm what's available.</div>`:''}</div>`}).join('')
+    <span class="ctl">${control(p)}<button class="rm" data-rm="${p.id}">Remove</button></span>${sizeOf(k)}${varies(k)?`<div class="vary"><b>${varies(k)==='color'?'Color may differ from the photo.':'Flavor may vary.'}</b> Write your preferred ${varies(k)} in the notes below. Our admin will confirm what's available.</div>`:''}</div>`}).join('')
     :'<p class="empty">Your order is empty. Add a few things your pet will love.</p>';
 }
 function orderText(){
