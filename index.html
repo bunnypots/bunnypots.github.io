@@ -444,7 +444,7 @@ setInterval(()=>{try{drawSchedule()}catch(e){}load().then(()=>{drawChips();const
 
 /* Forgiving search: used only when the exact words find nothing. Each word is changed to the closest word in the shop's product names
    ("wiskas" = whiskas, "pedegree" = pedigree). Words typed together or apart also match ("topbreed" = Top Breed). */
-let similar='',vocab=[],vocabOf=null;
+let similar='',vocab=[],words=new Set(),pairs={},vocabOf=null;
 const squash=s=>String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
 /* Same sound, same letters: c/k/q, f/ph/p, v/b, z/s, e/i/y, o/u, double letters, silent h */
 const sound=s=>s.replace(/igh/g,'i').replace(/[ae][iy]/g,'i').replace(/([^e])e$/,'$1').replace(/ph/g,'p').replace(/ck/g,'k').replace(/[cq]/g,'k').replace(/x/g,'ks').replace(/f/g,'p').replace(/v/g,'b').replace(/z/g,'s').replace(/[ey]/g,'i').replace(/[uw]/g,'o').replace(/h/g,'').replace(/(.)\1+/g,'$1');
@@ -457,29 +457,42 @@ function apart(a,b){
   return x[b.length];
 }
 const hasWord=(p,w)=>p.find.includes(w)||squash(p.name).includes(w);
+/* "vetcoresoap" = vetcore + soap */
+function split(w){for(let i=w.length-3;i>2;i--){const a=w.slice(0,i),b=w.slice(i);if(words.has(a)&&words.has(b)&&items.some(p=>hasWord(p,a)&&hasWord(p,b)))return[a,b]}return null}
 function closest(q,redo=-1){
-  if(vocabOf!==items){const v=new Set();items.forEach(p=>{const w=(p.name+' '+p.cat+' '+p.sub).split(/[^A-Za-z0-9'\u00c0-\u024f]+/).map(squash).filter(Boolean);
-      w.forEach((x,i)=>{if(/^[a-z]{3,}$/.test(x))v.add(x);const two=x+(w[i+1]||'');if(/^[a-z]{5,}$/.test(two)&&hasWord(p,two))v.add(two)})});
-    vocab=[...v].map(w=>[w,sound(w)]);vocabOf=items}
-  const out=[];
+  if(vocabOf!==items){const v=new Set(),one=new Set();pairs={};items.forEach(p=>{const w=(p.name+' '+p.cat+' '+p.sub).split(/[^A-Za-z0-9'\u00c0-\u024f]+/).map(squash).filter(Boolean);
+      w.forEach((x,i)=>{if(/^[a-z]{3,}$/.test(x)&&!/^(for|and|with|the|per|all|up)$/.test(x)){v.add(x);one.add(x)}const two=x+(w[i+1]||'');if(/^[a-z]{5,}$/.test(two)&&hasWord(p,two)){v.add(two);pairs[two]=x+' '+w[i+1]}})});one.forEach(x=>delete pairs[x]);
+    words=v;vocab=[...v].map(w=>[w,sound(w)]);vocabOf=items}
+  const out=[];out.cost=0;
   for(const [n,raw] of q.entries()){const w=squash(raw);if(!w)continue;
     if(n!==redo&&items.some(p=>hasWord(p,w))){out.push([w]);continue}
     if(/\d/.test(w)||w.length<3)return null;                    /* redo: this word exists, but not together with the others, so look for its closest neighbour */
+    const cut=w.length>6&&n!==redo&&split(w);if(cut){cut.forEach(x=>out.push([x]));continue}
     const k=sound(w),max=w.length<4?.5:w.length<6?1.5:w.length<9?2.5:3.5;let best=max+.01,hit=[];
     for(const [v,vk] of vocab){if(n===redo&&v.includes(w)||Math.abs(v.length-w.length)>3&&v.length<w.length)continue;
-      const raw=apart(w,v);let d=k===vk?Math.min(raw,.3):raw>Math.max(1,w.length*.45)?raw:Math.min(raw,apart(k,vk)+.3);
-      if(v.length>w.length&&w.length>3)d=Math.min(d,apart(w,v.slice(0,w.length))+.6,apart(k,sound(v.slice(0,w.length)))+.9);
+      const raw=apart(w,v);let d=k===vk&&raw<=w.length*.67?Math.min(raw,.3):raw>Math.max(1,w.length*.45)?raw:Math.min(raw,apart(k,vk)+.3);
+      if(v.length>w.length&&w.length>3)d=Math.min(d,apart(w,v.slice(0,w.length))+.6,v[0]===w[0]?apart(k,sound(v.slice(0,w.length)))+.9:9);
       if(v[0]!==w[0]&&vk[0]!==k[0])d+=.7;
       if(d<best-.001){best=d;hit=[v]}else if(d<best+.001&&d<=max)hit.push(v)}
     if(!hit.length)return null;
-    out.push(hit)}
+    out.push(hit);out.cost+=best}
   return out.length?out:null;
 }
 function list(){
   const q=$('q').value.trim().toLowerCase().split(/\s+/).filter(Boolean),inGroup=p=>(cat==='All'||p.cat===cat)&&(sub==='All'||(p.sub||'Others')===sub);
   let l=items.filter(p=>inGroup(p)&&q.every(w=>p.find.includes(w)));
   similar='';
-  for(let i=-1;!l.length&&i<(q.length>1&&!items.some(p=>q.every(w=>p.find.includes(w)))?q.length:0);i++){const f=q.length&&closest(q,i);if(f){l=items.filter(p=>inGroup(p)&&f.every(o=>o.some(w=>hasWord(p,w))));if(l.length)similar=f.map(o=>o.find(w=>l.some(p=>hasWord(p,w)))).join(' ')}}
+  /* "stick o": a single loose letter belongs to the word beside it */
+  const one=squash(q.join(''));
+  if(l.length&&q.length>1&&q.some(w=>/^[a-z]$/.test(w))){const m=l.filter(p=>squash(p.name).includes(one));if(m.length)l=m}
+  if(!l.length&&q.length){
+    const pick=f=>items.filter(p=>inGroup(p)&&f.every(o=>o.some(w=>hasWord(p,w)))),use=f=>{const m=pick(f);if(m.length){l=m;similar=f.map(o=>{const w=o.find(w=>m.some(p=>hasWord(p,w)));return words.has(w)?pairs[w]||w:w}).join(' ')}};
+    /* As typed, or with two neighbouring words joined ("nex guard" = nexguard = Nexgard): the closest reading wins */
+    const ways=[q];for(let i=0;i<q.length-1;i++)if(!/\d/.test(q[i]+q[i+1]))ways.push([...q.slice(0,i),q[i]+q[i+1],...q.slice(i+2)]);
+    const best=ways.map((w,i)=>{const f=closest(w);if(f&&i)f.cost+=1;return f}).filter(f=>f&&pick(f).length).sort((a,b)=>a.cost-b.cost)[0];
+    if(best)use(best);
+    else if(q.length>1&&!items.some(p=>q.every(w=>p.find.includes(w))))for(let i=0;!l.length&&i<q.length;i++){const f=closest(q,i);if(f)use(f)}
+  }
   if(squash(similar)===squash(q.join('')))similar='';
   const s=$('sort').value;
   l.sort(s==='lo'?(a,b)=>a.price-b.price:s==='hi'?(a,b)=>b.price-a.price:(a,b)=>byRank(FIRST)(a.cat,b.cat)||(cat==='All'?0:byRank(SUBS)(a.sub||'Others',b.sub||'Others'))||a.name.localeCompare(b.name));
